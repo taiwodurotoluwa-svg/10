@@ -4,6 +4,7 @@
 > **Hackathon Window:** Mon, Dec 7 – Tue, Dec 15, 2026  
 > **Submission Deadline:** **Tue, Dec 15, 2026 at 11:59 PM WAT**  
 > **Prizes:** ₦225,000 total (1st: ₦100,000 · 2nd: ₦75,000 · 3rd: ₦50,000)  
+> **Visibility:** Private during development → switch to **Public** before final submission  
 > **Status:** Kickoff & Ideation (Repo codename `10` — rename once product name is locked)
 
 ---
@@ -35,19 +36,25 @@
 - [ ] **Live Project Link (`https://`)** — **REQUIRED** by the submit form
 - [ ] **Demo Video / Slides Link (`https://`)** — **REQUIRED** (YouTube/Loom/Drive)
 - [ ] **Product Screenshot (PNG/JPG, < 1 MB)** — **REQUIRED**
-- [ ] **GitHub Repository Link (`https://`)** — strongly recommended (mentioned in FAQ)
+- [ ] **GitHub Repository Link (`https://`)** — switch repo `10` to Public before submitting
 
 ---
 
-## 2. Team & Ownership
+## 2. Team, Ownership & Locked Tech Stack
 
-| Member | GitHub | Assigned Part | Primary Folder(s) |
-|---|---|---|---|
-| **Taiwo Durotoluwa** | `@taiwodurotoluwa-svg` | *TBD (assign Part 1, 2, or 3)* | *TBD* |
-| **Peace (Oluwanifemi Ojewusi)** | `@Peaceyy28` | *TBD (assign Part 1, 2, or 3)* | *TBD* |
-| **Goodness (Goodness Adewole)** | `@Goodyness-dev` | *TBD (assign Part 1, 2, or 3)* | *TBD* |
+| Member | GitHub | Assigned Part | Primary Folder(s) | Locked Stack |
+|---|---|---|---|---|
+| **Peace (Oluwanifemi Ojewusi)** | `@Peaceyy28` | **Part 1 — Frontend & UI** | `frontend/` | **React (Vite) + JavaScript + HTML/CSS** (Tailwind CSS optional; Vercel/Netlify deploy) |
+| **Taiwo Durotoluwa** | `@taiwodurotoluwa-svg` | **Part 2 — Backend & Database** | `backend/` | **Python (FastAPI + SQLAlchemy/SQLModel)** + SQLite (local) / PostgreSQL (Supabase or Neon prod) |
+| **Goodness (Goodness Adewole)** | `@Goodyness-dev` | **Part 3 — Novac Payments, Integration & Demo** | `payments/` + `docs/` | **Python (`httpx` + Pydantic + FastAPI APIRouter)** mounted into `backend/`, `pytest` for payment tests, `ngrok`/`cloudflared` for local webhooks |
 
-*(Fill in the **Assigned Part** column right after your kickoff sync so nobody edits the same folder without coordinating.)*
+### Why This Stack Split Is Optimal
+- **Peace** stays 100% in familiar territory (**HTML, CSS, JavaScript, React via Vite**) — fast dev server, zero SSR headaches, 1-click HTTPS deploy on Vercel/Netlify.
+- **Taiwo** builds cleanly in **Python (FastAPI)** with automatic interactive Swagger docs at `/docs`.
+- **Goodness** builds `payments/` as an isolated **Python package + FastAPI router** (`novac_client.py`, `schemas.py`, `router.py`, `webhooks.py`). Taiwo plugs it into `backend/main.py` with a single `app.include_router(novac_router)` line. That means:
+  - **Zero merge conflicts** (strict folder boundaries: `frontend/`, `backend/`, `payments/`).
+  - **One single deployed HTTPS backend** instead of maintaining two servers and cross-service auth.
+  - **Independent testing** via FastAPI `/docs` and `pytest`.
 
 ---
 
@@ -72,44 +79,50 @@ Every option below is scoped for **4 days**, solves a **real OAU campus pain poi
 
 ## 4. Task Division — Three Main Parts
 
-To build fast in 4 days without blocking each other, work is split into **3 independent parts** connected by a shared API contract (`docs/api-contract.md`).
+Work runs in **3 parallel lanes** connected by a shared API contract (`docs/api-contract.md`). Nobody has to wait on anyone else to start.
 
-### Part 1 — Frontend & UI (`frontend/`)
-**Goal:** Build a fast, mobile-first, judge-ready web app that feels like a real OAU campus product.
+### Part 1 — Frontend & UI (`frontend/`) — Owner: Peace (`@Peaceyy28`)
+**Stack:** React (Vite) + HTML/CSS/JavaScript  
+**Goal:** Build a crisp, mobile-first, judge-ready web app that feels like a real OAU campus product.
 
-- [ ] **P1.1 Project & Design Setup:** Initialize frontend app (e.g., Next.js / React + Tailwind), color tokens, typography, mobile-first navigation shell.
-- [ ] **P1.2 Core User Flows (Mock-First):** Build all main screens (Landing/Hero, Auth/Onboarding, Main Campus Flow, History/Dashboard) against typed mock fixtures so UI never waits on the backend.
-- [ ] **P1.3 Payment UX States:** Build clean checkout trigger, payment redirect/callback landing page (`/payment/callback`), loading/verifying spinner, success receipt (with QR/reference), and graceful failure/retry UI.
-- [ ] **P1.4 API Integration:** Swap mock adapter for live backend API endpoints once Part 2 & Part 3 endpoints are ready.
-- [ ] **P1.5 Live Frontend Deployment:** Deploy to an **`https://`** URL (Vercel / Netlify) and verify mobile + desktop responsiveness.
-
----
-
-### Part 2 — Backend & Database (`backend/`)
-**Goal:** Own the database schema, authentication, core domain logic, transaction ledger, and stable REST API.
-
-- [ ] **P2.1 API Contract & Schema Freeze:** Define `docs/api-contract.md` (request/response JSON shapes + error format) and DB models (Users, Core Campus Entities, `Transactions` ledger with `reference`, `amount`, `status`, `novac_payload`, `created_at`).
-- [ ] **P2.2 Backend Scaffold & Auth:** Set up server (FastAPI / Express / NestJS / Next.js API), CORS, environment validation, and lightweight auth (student email/matric or Google/JWT).
-- [ ] **P2.3 Core Domain CRUD Endpoints:** Implement create/list/detail/update endpoints for the chosen OAU campus workflow.
-- [ ] **P2.4 Payment State Machine & Idempotency:** Enforce clean state transitions (`PENDING` → `PAID` → `FULFILLED` / `FAILED` / `REFUNDED`) so duplicate webhook calls or browser refreshes can never double-credit or break state.
-- [ ] **P2.5 Live Backend & DB Deployment:** Deploy backend + hosted DB (Render / Railway / Supabase / Neon) behind `https://`, configure CORS for Part 1's live domain, and expose `/health`.
+- [ ] **P1.1 Project & Design Setup:** Initialize Vite + React app in `frontend/`, set up clean CSS variables/design tokens, typography, and mobile-first layout shell.
+- [ ] **P1.2 Core User Flows (Mock-First):** Build all primary screens (Landing/Hero, Auth/Onboarding, Main OAU Campus Workflow, Dashboard/History) using a mock API adapter (`src/api/client.js`) so UI progresses without waiting on backend.
+- [ ] **P1.3 Payment UX States:** Build checkout button/form, redirect handoff to Novac checkout URL, callback verification page (`/payment/callback?reference=...`), loading/verifying spinner, verifiable receipt view (with QR/reference), and clean failed/retry state.
+- [ ] **P1.4 Live API Hookup:** Point `VITE_API_BASE_URL` at Taiwo's FastAPI backend and verify every screen against real responses.
+- [ ] **P1.5 Live HTTPS Deployment:** Deploy `frontend/` to Vercel or Netlify (`https://`) and verify mobile + desktop views.
 
 ---
 
-### Part 3 — Novac Payments, Integration & Demo (`payments/` + `docs/`)
-**Goal:** Nail the mandatory **40% Technical / Novac Payment API** requirement, glue the whole stack together, and package a winning submission.
+### Part 2 — Backend & Database (`backend/`) — Owner: Taiwo (`@taiwodurotoluwa-svg`)
+**Stack:** Python (FastAPI + SQLAlchemy/SQLModel + SQLite local / Postgres prod)  
+**Goal:** Own the database schema, authentication, core campus business logic, transaction ledger, and stable REST API.
 
-- [ ] **P3.1 Novac Merchant & Sandbox Config:** Set up Novac Test API keys (`NOVAC_PUBLIC_KEY`, `NOVAC_SECRET_KEY`), configure callback URL and webhook endpoint in Novac Dashboard.
-- [ ] **P3.2 Novac Service Module:** Build clean server-side client against `https://api.novacpayment.com/` covering:
+- [ ] **P2.1 API Contract & Schema Freeze:** Author `docs/api-contract.md` (endpoints, request/response JSON, error shapes) and DB models (`User`, core campus entities, and `Transaction` ledger with `reference`, `amount_kobo`/`amount`, `currency`, `status`, `novac_raw`, `created_at`, `updated_at`).
+- [ ] **P2.2 FastAPI App & Auth:** Scaffold `backend/main.py`, CORS middleware (allowing Peace's local + Vercel URLs), Pydantic settings (`config.py`), `/health`, and simple JWT/session auth.
+- [ ] **P2.3 Core Domain CRUD Endpoints:** Build all create/read/update/list endpoints for the chosen OAU campus product, testable via `/docs`.
+- [ ] **P2.4 Payment State Machine & Ledger Hooks:** Expose clean service functions (`mark_payment_pending`, `mark_payment_paid`, `mark_payment_failed`, `mark_payment_refunded`) with idempotency guards so Goodness's Novac webhook/verify layer can update DB state safely without double-crediting.
+- [ ] **P2.5 Live HTTPS Deployment:** Deploy FastAPI + Postgres (Render / Railway + Supabase / Neon) behind `https://`, mount Goodness's `payments` router, and share the live API base URL with Peace & Goodness.
+
+---
+
+### Part 3 — Novac Payments, Integration & Demo (`payments/` + `docs/`) — Owner: Goodness (`@Goodyness-dev`)
+**Stack:** Python (`httpx` + Pydantic + FastAPI `APIRouter` + `pytest`)  
+**Goal:** Crush the mandatory **40% Technical / Novac Payment API** score, connect all 3 parts end-to-end, and package a winning submission.
+
+- [ ] **P3.1 Novac Merchant & Sandbox Setup:** Configure Test API keys (`NOVAC_PUBLIC_KEY`, `NOVAC_SECRET_KEY`), callback URL, and webhook URL in the Novac Dashboard (`Settings → API Settings`).
+- [ ] **P3.2 Novac Async Client (`payments/novac_client.py`):** Implement clean `httpx.AsyncClient` wrapper against `https://api.novacpayment.com/` covering:
   - Initiate Checkout / Payment Link with unique `transaction_reference`
-  - Server-side **Verify Transaction** by reference (never trust redirect params alone!)
-  - At least 1 high-impact value-add Novac flow (e.g., **Split Payment**, **Dedicated Virtual Account**, **Payouts**, **Refunds**, or **Bills API**)
-- [ ] **P3.3 Webhook Handler & Verification:** Implement `POST /api/webhooks/novac` returning HTTP `200 OK`, validating source IP (`18.233.137.110` per Novac docs), verifying transaction status server-side, and updating Part 2's ledger idempotently.
-- [ ] **P3.4 End-to-End Payment QA:** Test full flow using Novac's official test cards (Success + Decline + 3DS OTP) on both local and live deployed `https://` URLs.
-- [ ] **P3.5 Demo, Submission & Polish:**
-  - Confirm all 3 teammates' Novac signup screenshots are approved on `build.gdgoau.com`.
-  - Capture clean working screenshot (< 1 MB) and record a crisp 2-minute demo video showing real Novac checkout + verification live.
-  - Draft and finalize all `/submit` fields before **Tue, Dec 15 @ 11:59 PM WAT**.
+  - Server-side **Verify Transaction** by reference (mandatory — never trust frontend redirect params alone!)
+  - At least 1 differentiating Novac capability matching our chosen idea (**Split Payments**, **Dedicated Virtual Accounts**, **Payouts**, **Refunds**, or **Bills API**)
+- [ ] **P3.3 Payment Router & Webhook Listener (`payments/router.py`, `payments/webhooks.py`):**
+  - `POST /api/payments/initiate` → creates pending ledger row via Taiwo's hook and returns Novac checkout URL + reference
+  - `GET /api/payments/verify/{reference}` → verifies directly with Novac API and updates ledger idempotently
+  - `POST /api/webhooks/novac` → checks source IP (`18.233.137.110`), verifies event, updates ledger idempotently, always returns HTTP `200 OK`
+- [ ] **P3.4 End-to-End Integration & QA:** Write `pytest` tests + run live checkout QA with Novac's official test cards (Success + Decline + 3DS OTP) on both local (`ngrok`/`cloudflared`) and deployed `https://` URLs.
+- [ ] **P3.5 Demo, Submission & Final Polish:**
+  - Verify all 3 teammates' Novac signup screenshots are approved on `build.gdgoau.com`.
+  - Capture a clean working product screenshot (PNG/JPG < 1 MB) and record a crisp 2-minute demo video showing real Novac checkout + server verification live.
+  - Draft and finalize all `/submit` fields before **Tue, Dec 15 @ 11:59 PM WAT** (and switch GitHub repo `10` to **Public**).
 
 ---
 
@@ -117,11 +130,11 @@ To build fast in 4 days without blocking each other, work is split into **3 inde
 
 | Day | Focus | Key Milestone |
 |---|---|---|
-| **Fri, Dec 11 (Tonight)** | Registration + Ideation + Contract | All 3 sign up on Novac (referral link) & `build.gdgoau.com`; pick idea, stack, and Part 1/2/3 owners; freeze `docs/api-contract.md`. |
-| **Sat, Dec 12** | Parallel Core Build | Part 1 builds UI w/ mocks; Part 2 builds DB + CRUD; Part 3 gets live Novac Test Checkout + Verify + Webhook working. |
-| **Sun, Dec 13** | Integration + **5:00 PM WAT Live AMA** | Wire FE ↔ BE ↔ Novac end-to-end; bring any Novac sandbox/webhook questions to the **5:00 PM WAT Live AMA & Troubleshooting** session! |
-| **Mon, Dec 14** | Deploy + Hardening | Deploy live `https://` FE + BE; run full end-to-end test payments (success, fail, webhook, receipt); fix edge cases. |
-| **Tue, Dec 15** | Demo + Submission (**11:59 PM WAT**) | Record demo video, take screenshot, save `/submit` draft by **6:00 PM WAT**, verify everything live, lock **Final Submission** well before midnight. |
+| **Fri, Dec 11 (Tonight)** | Registration + Ideation + Contract | All 3 sign up on Novac (referral link) & `build.gdgoau.com`; pick idea; Taiwo drafts `docs/api-contract.md`. |
+| **Sat, Dec 12** | Parallel Core Build | Peace builds React UI w/ mocks; Taiwo builds FastAPI CRUD + DB; Goodness gets Novac Test Checkout + Verify + Webhook working in `payments/`. |
+| **Sun, Dec 13** | Integration + **5:00 PM WAT Live AMA** | Wire Peace ↔ Taiwo ↔ Goodness end-to-end; bring any Novac sandbox/webhook issues to the **5:00 PM WAT Live AMA & Troubleshooting** session! |
+| **Mon, Dec 14** | Deploy + Hardening | Deploy live `https://` FE + BE; run full end-to-end test payments (success, decline, webhook, receipt); fix edge cases. |
+| **Tue, Dec 15** | Demo + Submission (**11:59 PM WAT**) | Switch repo `10` to Public, record demo video, take screenshot, save `/submit` draft by **6:00 PM WAT**, lock **Final Submission** well before midnight. |
 
 ---
 
@@ -129,7 +142,7 @@ To build fast in 4 days without blocking each other, work is split into **3 inde
 
 - **Docs Portal / LLM Index:** `https://developer.novacpayment.com/llms.txt` (and `https://novacpayment.mintlify.site`)
 - **Base URL (Test & Production):** `https://api.novacpayment.com/` *(environment is determined by Test vs. Live API keys)*
-- **Auth Header:** `Authorization: Bearer <NOVAC_SECRET_KEY>` (server-side only — never expose Secret Key in frontend code!)
+- **Auth Header:** `Authorization: Bearer <NOVAC_SECRET_KEY>` (server-side only — never expose Secret Key in React!)
 - **Official Webhook Whitelist IP:** `18.233.137.110` (must always return `200 OK`; retries 3× every 5s on non-200)
 - **Official Sandbox Test Credentials:**
   - **Success Card:** `5555555555554444` · Exp `12/30` · CVC `123` · PIN `1234`
@@ -142,18 +155,18 @@ To build fast in 4 days without blocking each other, work is split into **3 inde
 
 ```text
 10/
-├── frontend/          # Part 1 — UI & client app
-├── backend/           # Part 2 — Core API & database
-├── payments/          # Part 3 — Novac API client, webhooks & payment tests (or module inside backend/)
+├── frontend/          # Part 1 — Peace (React + Vite + HTML/CSS/JS)
+├── backend/           # Part 2 — Taiwo (Python + FastAPI + DB)
+├── payments/          # Part 3 — Goodness (Python httpx + Novac API + webhooks + tests)
 ├── docs/              # Shared API contract, architecture notes & demo assets
 ├── PROJECT_PLAN.md    # This master plan
 ├── .env.example       # Template env vars (NEVER commit real .env)
 └── README.md          # Repo overview & run instructions
 ```
 
-- Work on dedicated branches so merges stay clean:
-  - `part1/frontend`
-  - `part2/backend`
-  - `part3/novac-integration`
-- Never commit `.env` or Novac secret keys. Always keep `.env.example` updated when adding variables.
+- Dedicated branches so merges stay clean:
+  - `part1/frontend` (Peace)
+  - `part2/backend` (Taiwo)
+  - `part3/novac-payments` (Goodness)
+- Never commit `.env` or Novac secret keys. Keep `.env.example` updated when adding env vars.
 - Pull `main` before opening a PR or merging at the end of each day.
