@@ -8,7 +8,7 @@
 
 | ID | Date (WAT) | From | To | Request | Status | Resolution |
 |---|---|---|---|---|---|---|
-| R1 | Sat 12 Dec | Taiwo | Goodness | Confirm exact Novac Sandbox amount unit (Naira vs Kobo) + whether Transfers/Refunds/Bank Verify work in Test mode after Day-1 `curl` smoke test | `OPEN` | *Pending Goodness G1 probe* |
+| R1 | Sat 12 Dec | Taiwo | Goodness | Confirm (a) Novac Sandbox amount unit (Naira vs Kobo), (b) exact query param Novac appends to `redirectUrl` (`transactionReference` vs `reference`), (c) whether `POST /api/v1/refund` takes checkout `novac_reference` or `novac_transaction_id`, and (d) Transfers/Refunds/Bank Verify sandbox limits | `OPEN` | *Pending Goodness G1 probe* |
 | R2 | Sat 12 Dec | Taiwo | Peace | Confirm chosen product name & update `DESIGN.md` §1 | `OPEN` | *Pending Peace P1* |
 
 ---

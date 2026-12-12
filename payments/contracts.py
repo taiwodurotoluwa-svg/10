@@ -1,4 +1,4 @@
-"""Frozen Payment Domain Contracts & Protocol (schema_version: 1.0.0).
+"""Frozen Payment Domain Contracts & Protocol (schema_version: 1.0.1).
 
 Shared seam between:
 - Part 2 (`backend/` — Taiwo): implements `PaymentDomainPort` in `backend/services/payment_bridge.py`
@@ -12,7 +12,7 @@ HARD RULES:
 
 from __future__ import annotations
 
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, Awaitable, Callable, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 
@@ -52,7 +52,12 @@ class AuthenticatedActor(BaseModel):
     email: str
     full_name: str
     role: Literal["STUDENT", "SUPPLIER", "ADMIN"]
+    matric_no: str | None = None
     supplier_id: str | None = None
+    supplier_status: Literal["PENDING_APPROVAL", "VERIFIED", "BANNED"] | None = None
+
+
+AuthDependency = Callable[..., Awaitable[AuthenticatedActor]]
 
 
 class CheckoutInitData(BaseModel):
@@ -68,7 +73,7 @@ class CheckoutInitData(BaseModel):
     customer_first_name: str
     customer_last_name: str
     pool_title: str
-    redirect_url: str
+    redirect_url: str  # Clean callback URL with NO query params (e.g., https://.../payment/callback)
 
 
 class CheckoutInitResult(BaseModel):
@@ -91,7 +96,7 @@ class VerifiedPaymentResult(BaseModel):
 
 
 class PayoutInstruction(BaseModel):
-    """Returned by backend AFTER atomically pre-writing unique payout_reference."""
+    """Returned by backend AFTER atomically locking payout_status='IN_PROGRESS' & unique payout_reference."""
 
     supply_pool_id: str
     payout_reference: str = Field(..., min_length=10, max_length=50)
@@ -114,21 +119,25 @@ class TransferResult(BaseModel):
 
 
 class RefundInstruction(BaseModel):
+    supply_pool_id: str
     order_id: str
     refund_reference: str = Field(..., min_length=10, max_length=50)
     novac_reference: str
     novac_transaction_id: str | None = None
     amount_kobo: int = Field(..., gt=0)
     reason: str
+    target_pool_status: Literal["EXPIRED_REFUNDED", "DEFAULTED_REFUNDED"] | None = None
 
 
 class RefundResult(BaseModel):
+    supply_pool_id: str
     order_id: str
     refund_reference: str
     success: bool
     simulated_sandbox_fallback: bool = False
     provider_status: str = ""
     message: str = ""
+    target_pool_status: Literal["EXPIRED_REFUNDED", "DEFAULTED_REFUNDED"] | None = None
     raw_payload: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -165,10 +174,20 @@ class PaymentDomainPort(Protocol):
         self, actor: AuthenticatedActor, supply_pool_id: str, quantity: int
     ) -> CheckoutInitData: ...
 
+    async def release_failed_checkout_hold(self, order_id: str, reason: str) -> None:
+        """Marks a PENDING_PAYMENT hold EXPIRED_UNPAID if Novac initiate_checkout fails."""
+        ...
+
     async def mark_payment_verified(
-        self, result: VerifiedPaymentResult
+        self,
+        result: VerifiedPaymentResult,
+        actor: AuthenticatedActor | None = None,
     ) -> tuple[dict[str, Any], RefundInstruction | None]:
-        """Atomically mark order PAID_IN_ESCROW (or OVERBOOKED_REFUND_PENDING).
+        """Atomically verify amount + mark order PAID_IN_ESCROW (or OVERBOOKED_REFUND_PENDING).
+
+        When `actor` is provided (from GET /api/payments/verify/{ref}), backend MUST enforce
+        `order.student_id == actor.user_id or actor.role == 'ADMIN'` before returning `pickup_code`
+        (raise 403 FORBIDDEN otherwise). Webhooks pass `actor=None`.
 
         Returns `(order_payload_dict, overbook_refund_instruction_or_none)`.
         If an overbook refund instruction is returned, router immediately fires Novac refund.
@@ -184,9 +203,17 @@ class PaymentDomainPort(Protocol):
     ) -> dict[str, Any]: ...
 
     async def prepare_pool_refunds(
-        self, supply_pool_id: str, reason: str, actor: AuthenticatedActor
+        self,
+        supply_pool_id: str,
+        reason: str,
+        actor: AuthenticatedActor,
+        target_pool_status: Literal["EXPIRED_REFUNDED", "DEFAULTED_REFUNDED"] = "EXPIRED_REFUNDED",
     ) -> list[RefundInstruction]: ...
 
-    async def record_refund_result(
-        self, supply_pool_id: str, result: RefundResult
-    ) -> dict[str, Any]: ...
+    async def record_refund_result(self, result: RefundResult) -> dict[str, Any]:
+        """Records per-order refund outcome (keyed by result.order_id).
+
+        Transitions pool to `result.target_pool_status` ONLY when zero orders remain in
+        `PAID_IN_ESCROW | DISPUTED | REFUND_PENDING`.
+        """
+        ...

@@ -61,6 +61,8 @@ frontend/
 - [ ] Pick the final **Product Name** and update `DESIGN.md` §1 (colors, fonts, vibe).
 - [ ] Scaffold `frontend/` with Vite + React (`npm create vite@latest . -- --template react`), install `react-router-dom` and `qrcode.react`.
 - [ ] Build `TopBar`, `AuthModal` (shows real `@student.oauife.edu.ng` + Matric input + OTP step + 1-click **Judge Sandbox Switcher**: `Student | Verified Supplier | Admin`), and `api/client.js` with `VITE_USE_MOCKS=true`.
+- [ ] **Persist Auth Across Novac Redirects:** Store JWT (`access_token`) and active user in `localStorage` so leaving to `novacpayment.com` and returning to `/payment/callback` never drops auth with a `401`.
+- [ ] **Mock `client.js` Parity:** Wrap `fixtures/banks_ng.json` in `{ ok: true, data: ... }` and dynamically recompute `allowed_actions` on mock pools/orders whenever the Judge Sandbox role switches (`STUDENT | SUPPLIER | ADMIN`).
 - **Acceptance:** Loads cleanly at `http://localhost:5173`, switching Judge Sandbox roles updates nav/permissions smoothly, 0 console errors, responsive at `375px` and `1440px`.
 
 ### P2 — View 1 (Supply Marketplace `/`) & View 2 (Demand Board `/demand`)
@@ -71,8 +73,9 @@ frontend/
 
 ### P3 — View 3 (Pool Detail `/pools/:id` & Payment Callback `/payment/callback`)
 **Branch:** `feat/p3-pool-checkout`
-- [ ] Build Escrow Progress Stepper (`Funding → Escrowed → Pickup Ready → Settled`), itemized fee breakdown (`Slot Price + Checkout/Escrow Fee = Total`), **"Join & Pay via Novac"** button (`allowed_actions.can_join`), **"Share to WhatsApp"** copy button, and live escrow ledger preview.
-- [ ] Build `/payment/callback`: reads `?reference=` (or `?transactionReference=`), calls `GET /api/payments/verify/{ref}`, shows verifying spinner → verified success card → button/redirect to `/orders` (or clean retry state if failed).
+- [ ] Build Escrow Progress Stepper (`Funding → Escrowed → Pickup Ready → Settled`), itemized fee breakdown (`Slot Price + Checkout/Escrow Fee = Total`, computing multi-slot fee via `Math.max(10000, Math.floor(slot_price_kobo * qty * 0.02))`), **"Join & Pay via Novac"** button (`allowed_actions.can_join`), **"Share to WhatsApp"** copy button, and live escrow ledger preview.
+- [ ] **Before redirecting to `payment_redirect_url`**, save `novac_reference` to `sessionStorage.setItem("last_pending_novac_ref", novac_reference)`.
+- [ ] Build `/payment/callback`: read reference from `reference || transactionReference || trxref || sessionStorage.getItem("last_pending_novac_ref")`, call `GET /api/payments/verify/{ref}` (with JWT from `localStorage`), show verifying spinner → verified success card → redirect cleanly to `/orders` (or retry state if failed).
 
 ### P4 — View 4 (My Orders & Pickup Passes `/orders`) + View 5 (Supplier & Admin Hub `/supplier`, `/admin`)
 **Branch:** `feat/p4-orders-passes`

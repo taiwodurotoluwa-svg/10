@@ -73,7 +73,7 @@ Keep the app tight and polished around these **5 routes + 2 modals** (zero bloat
 - Current user badge (`✓ Verified OAU Student · CSC/2023/045` or `Sign In`).
 
 ### View 1 — Home / Supply Marketplace (`/`)
-- Category filter pills (`All`, `Foodstuffs`, `Academics`, `Hostel`, `Transport`, `Essentials`).
+- Category filter pills (exact canonical strings): `All`, `Foodstuffs & Groceries`, `Academics & Lab Gear`, `Hostel & Utilities`, `Exam-Break Transport`, `Essentials`.
 - **Supply Pool Cards:** Product image (with category fallback), Title, **Savings Pill** (`Save ₦3,500 · 22%`), bulk slot price vs struck-through solo price, live slot progress bar (`7 / 10 slots`), pickup landmark & window, **Supplier Verified Badge** (`✓ Verified · ★ 4.9 · 100% fulfilled`), status badge, and CTA.
 - Compact **"Top Verified Campus Suppliers"** strip (name, landmark, `★ rating`, `units_sold`, `unique_students_served`, `fulfillment_rate_pct`).
 
@@ -105,7 +105,7 @@ Keep the app tight and polished around these **5 routes + 2 modals** (zero bloat
   - **Publish Supply Pool Form** (title, description, image URL, solo price, bulk slot price, min/max slots, pickup point & window, deadline — AI auto-sorts category!).
   - **Active Pool Controls:** **"Mark Ready for Pickup"** (`allowed_actions.can_mark_ready`), **6-Char Buyer Pickup Code Verifier** (`allowed_actions.can_verify_pickup_code` showing live `Confirmed X/Y`), and **"Release Novac Payout"** (`allowed_actions.can_trigger_payout`).
 - **Admin Tab (`/admin`):**
-  - **Pending Suppliers Queue:** Bank-verified name vs applicant details + 1-click **`Approve`** / **`Reject`**.
+  - **Pending Suppliers Queue:** Bank-verified name vs applicant details + 1-click **`Approve`** / **`Ban`** (ban rejects fraudulent pending applications too and blacklists bank/phone/email).
   - **Pool Escrow Controls:** **`Simulate Deadline Expiry → Novac Auto-Refund`** (great for live demo!), **Disputed Pools** (`Refund Buyers & Strike Supplier` vs `Resolve & Release`), and **Suspend / Ban Supplier** (`BANNED` + blacklists bank/phone/email).
 
 ---
