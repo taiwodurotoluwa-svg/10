@@ -1,0 +1,349 @@
+{
+  "schema_version": "1.0.0",
+  "fixture_provenance": "SYNTHETIC_MOCK_FOR_OFFLINE_UI",
+  "sandbox_users": {
+    "STUDENT": {
+      "id": "usr_student_01",
+      "email": "ada.okafor@student.oauife.edu.ng",
+      "matric_no": "CSC/2023/045",
+      "full_name": "Ada Okafor",
+      "role": "STUDENT",
+      "is_verified": true,
+      "supplier_id": null,
+      "supplier_status": null
+    },
+    "SUPPLIER": {
+      "id": "usr_supplier_01",
+      "email": "mamatobi.provisions@oauvendor.test",
+      "matric_no": null,
+      "full_name": "Tobi Adeyemi",
+      "role": "SUPPLIER",
+      "is_verified": true,
+      "supplier_id": "sup_01",
+      "supplier_status": "VERIFIED"
+    },
+    "ADMIN": {
+      "id": "usr_admin_01",
+      "email": "admin@oauife.edu.ng",
+      "matric_no": null,
+      "full_name": "Campus Escrow Admin",
+      "role": "ADMIN",
+      "is_verified": true,
+      "supplier_id": null,
+      "supplier_status": null
+    }
+  },
+  "categories": [
+    "Foodstuffs & Groceries",
+    "Academics & Lab Gear",
+    "Hostel & Utilities",
+    "Exam-Break Transport",
+    "Essentials"
+  ],
+  "top_suppliers": [
+    {
+      "id": "sup_01",
+      "supplier_type": "CAMPUS_VENDOR",
+      "business_name": "Mama Tobi Wholesale Provisions",
+      "whatsapp_phone": "08031234567",
+      "campus_landmark": "Mayfair Market / Campus Gate",
+      "bank_name": "Access Bank",
+      "verified_account_name": "ADEYEMI TOBI GRACE",
+      "status": "VERIFIED",
+      "bank_verified": true,
+      "strikes_count": 0,
+      "avg_rating": 4.9,
+      "reviews_count": 18,
+      "fulfilled_pools_count": 12,
+      "defaulted_pools_count": 0,
+      "fulfillment_rate_pct": 100,
+      "total_units_sold": 86,
+      "unique_students_served": 64,
+      "top_items_sold": [
+        { "item": "50kg Mama Gold Rice Split", "units_sold": 45 },
+        { "item": "Indomie Super Pack Carton", "units_sold": 26 },
+        { "item": "Ijebu Garri Bulk Pack", "units_sold": 15 }
+      ]
+    },
+    {
+      "id": "sup_02",
+      "supplier_type": "STUDENT_VENDOR",
+      "business_name": "TechLab Campus Gear (CSC '26)",
+      "whatsapp_phone": "08149876543",
+      "campus_landmark": "SUB Car Park / White House",
+      "bank_name": "Guaranty Trust Bank",
+      "verified_account_name": "OLADIPO DANIEL AYOMIDE",
+      "status": "VERIFIED",
+      "bank_verified": true,
+      "strikes_count": 0,
+      "avg_rating": 4.8,
+      "reviews_count": 11,
+      "fulfilled_pools_count": 7,
+      "defaulted_pools_count": 0,
+      "fulfillment_rate_pct": 100,
+      "total_units_sold": 58,
+      "unique_students_served": 52,
+      "top_items_sold": [
+        { "item": "OAU White Lab Coat (Cotton)", "units_sold": 38 },
+        { "item": "Engineering Drawing Board Set", "units_sold": 20 }
+      ]
+    },
+    {
+      "id": "sup_03",
+      "supplier_type": "CAMPUS_VENDOR",
+      "business_name": "Ife Express Campus Shuttles",
+      "whatsapp_phone": "07061122334",
+      "campus_landmark": "Campus Gate Motor Park",
+      "bank_name": "First Bank of Nigeria",
+      "verified_account_name": "IFE EXPRESS LOGISTICS",
+      "status": "VERIFIED",
+      "bank_verified": true,
+      "strikes_count": 1,
+      "avg_rating": 4.4,
+      "reviews_count": 9,
+      "fulfilled_pools_count": 5,
+      "defaulted_pools_count": 1,
+      "fulfillment_rate_pct": 83,
+      "total_units_sold": 70,
+      "unique_students_served": 68,
+      "top_items_sold": [
+        { "item": "OAU -> Lagos (Berger) Exam-Break Bus", "units_sold": 70 }
+      ]
+    }
+  ],
+  "supply_pools": [
+    {
+      "id": "pool_rice_01",
+      "title": "50kg Mama Gold Rice Split (10kg / slot)",
+      "description": "Fresh 50kg bag split cleanly into 5 measured 10kg packs. Inspect at SUB Car Park before sharing your 6-char pickup code.",
+      "category": "Foodstuffs & Groceries",
+      "normalized_item_key": "rice_50kg_bag",
+      "image_url": "https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80",
+      "pickup_location": "SUB Car Park (OAU Campus)",
+      "pickup_window": "Ready within 24-48 hrs after pool fills",
+      "solo_price_kobo": 1600000,
+      "slot_price_kobo": 1250000,
+      "fee_kobo": 25000,
+      "savings_kobo": 350000,
+      "savings_pct": 22,
+      "min_slots": 5,
+      "max_slots": 5,
+      "paid_slots": 3,
+      "confirmed_slots": 0,
+      "disputed_slots": 0,
+      "status": "FUNDING",
+      "funding_deadline": "2026-12-15T18:00:00Z",
+      "payout_reference": null,
+      "supplier_id": "sup_01",
+      "allowed_actions": {
+        "can_join": true,
+        "can_mark_ready": false,
+        "can_verify_pickup_code": false,
+        "can_trigger_payout": false,
+        "can_report_dispute": false,
+        "can_rate_supplier": false,
+        "can_simulate_expiry": true
+      },
+      "escrow_ledger": [
+        {
+          "id": "evt_01",
+          "event_type": "CREDIT_ESCROW",
+          "amount_kobo": 1250000,
+          "external_ref": "OAU-RICE-9A1B2C3D4E",
+          "created_at": "2026-12-12T08:15:00Z"
+        },
+        {
+          "id": "evt_02",
+          "event_type": "CREDIT_ESCROW",
+          "amount_kobo": 2500000,
+          "external_ref": "OAU-RICE-7F4E2D1C8B",
+          "created_at": "2026-12-12T09:05:00Z"
+        }
+      ]
+    },
+    {
+      "id": "pool_labcoat_01",
+      "title": "Heavy Cotton Lab Coats (Bulk 10-Pack)",
+      "description": "Standard OAU Science/Tech white cotton lab coats (sizes S/M/L/XL). Ready for pickup at White House entrance.",
+      "category": "Academics & Lab Gear",
+      "normalized_item_key": "lab_coat_white",
+      "image_url": "https://images.unsplash.com/photo-1582719471384-894fbb16e074?auto=format&fit=crop&w=800&q=80",
+      "pickup_location": "White House / Faculty of Science Front",
+      "pickup_window": "Today 2:00 PM - 5:30 PM",
+      "solo_price_kobo": 750000,
+      "slot_price_kobo": 520000,
+      "fee_kobo": 10400,
+      "savings_kobo": 230000,
+      "savings_pct": 31,
+      "min_slots": 4,
+      "max_slots": 6,
+      "paid_slots": 4,
+      "confirmed_slots": 3,
+      "disputed_slots": 0,
+      "status": "READY_FOR_PICKUP",
+      "funding_deadline": "2026-12-13T18:00:00Z",
+      "payout_reference": null,
+      "supplier_id": "sup_02",
+      "allowed_actions": {
+        "can_join": false,
+        "can_mark_ready": false,
+        "can_verify_pickup_code": true,
+        "can_trigger_payout": true,
+        "can_report_dispute": true,
+        "can_rate_supplier": false,
+        "can_simulate_expiry": false
+      },
+      "escrow_ledger": [
+        {
+          "id": "evt_03",
+          "event_type": "CREDIT_ESCROW",
+          "amount_kobo": 2080000,
+          "external_ref": "OAU-LABC-4D8E1F9A2C",
+          "created_at": "2026-12-11T16:30:00Z"
+        }
+      ]
+    },
+    {
+      "id": "pool_bus_01",
+      "title": "OAU -> Lagos (Berger) Exam-Break Charter Bus",
+      "description": "14-seater AC Toyota Hiace charter departing Campus Gate right after last paper. Escrowed until boarding.",
+      "category": "Exam-Break Transport",
+      "normalized_item_key": "bus_oau_lagos_berger",
+      "image_url": "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=800&q=80",
+      "pickup_location": "OAU Campus Gate Park",
+      "pickup_window": "Fri Dec 18 · Boarding 7:30 AM",
+      "solo_price_kobo": 1200000,
+      "slot_price_kobo": 850000,
+      "fee_kobo": 17000,
+      "savings_kobo": 350000,
+      "savings_pct": 29,
+      "min_slots": 14,
+      "max_slots": 14,
+      "paid_slots": 9,
+      "confirmed_slots": 0,
+      "disputed_slots": 0,
+      "status": "FUNDING",
+      "funding_deadline": "2026-12-16T20:00:00Z",
+      "payout_reference": null,
+      "supplier_id": "sup_03",
+      "allowed_actions": {
+        "can_join": true,
+        "can_mark_ready": false,
+        "can_verify_pickup_code": false,
+        "can_trigger_payout": false,
+        "can_report_dispute": false,
+        "can_rate_supplier": false,
+        "can_simulate_expiry": true
+      },
+      "escrow_ledger": []
+    }
+  ],
+  "demand_pools": [
+    {
+      "id": "dem_indomie_01",
+      "display_title": "Indomie Super Pack Cartons",
+      "category": "Foodstuffs & Groceries",
+      "normalized_item_key": "indomie_super_pack_carton",
+      "request_count": 9,
+      "avg_target_price_kobo": 1050000,
+      "status": "OPEN",
+      "converted_supply_pool_id": null,
+      "sample_requests": [
+        "Need 1 carton Indomie Super Pack around 10.5k",
+        "Looking for bulk indomie carton split"
+      ]
+    },
+    {
+      "id": "dem_gas_01",
+      "display_title": "12.5kg Cooking Gas Bulk Refill",
+      "category": "Hostel & Utilities",
+      "normalized_item_key": "cooking_gas_refill",
+      "request_count": 6,
+      "avg_target_price_kobo": 1350000,
+      "status": "OPEN",
+      "converted_supply_pool_id": null,
+      "sample_requests": [
+        "12kg gas refill group discount near gate",
+        "Cooking gas bulk refill"
+      ]
+    },
+    {
+      "id": "dem_drawboard_01",
+      "display_title": "Engineering Drawing Board + T-Square",
+      "category": "Academics & Lab Gear",
+      "normalized_item_key": "engineering_drawing_board",
+      "request_count": 7,
+      "avg_target_price_kobo": 900000,
+      "status": "OPEN",
+      "converted_supply_pool_id": null,
+      "sample_requests": [
+        "MEE 201 drawing board and T-square bulk",
+        "Need drawing board under 9.5k"
+      ]
+    }
+  ],
+  "student_orders": [
+    {
+      "id": "ord_01",
+      "supply_pool_id": "pool_labcoat_01",
+      "pool_title": "Heavy Cotton Lab Coats (Bulk 10-Pack)",
+      "pool_status": "READY_FOR_PICKUP",
+      "pickup_location": "White House / Faculty of Science Front",
+      "pickup_window": "Today 2:00 PM - 5:30 PM",
+      "supplier_id": "sup_02",
+      "supplier_name": "TechLab Campus Gear (CSC '26)",
+      "quantity": 1,
+      "unit_price_kobo": 520000,
+      "fee_kobo": 10400,
+      "total_paid_kobo": 530400,
+      "novac_reference": "OAU-LABC-9A1B2C3D4E",
+      "status": "PAID_IN_ESCROW",
+      "pickup_code": "OAU-7K4M",
+      "paid_at": "2026-12-11T16:35:00Z",
+      "confirmed_at": null,
+      "allowed_actions": {
+        "can_report_dispute": true,
+        "can_rate_supplier": false
+      }
+    },
+    {
+      "id": "ord_02",
+      "supply_pool_id": "pool_rice_past_00",
+      "pool_title": "Ijebu Garri 25kg Split (5kg / slot)",
+      "pool_status": "SETTLED",
+      "pickup_location": "SUB Car Park (OAU Campus)",
+      "pickup_window": "Completed Dec 9",
+      "supplier_id": "sup_01",
+      "supplier_name": "Mama Tobi Wholesale Provisions",
+      "quantity": 1,
+      "unit_price_kobo": 480000,
+      "fee_kobo": 10000,
+      "total_paid_kobo": 490000,
+      "novac_reference": "OAU-GARI-1E2F3A4B5C",
+      "status": "CONFIRMED_RECEIVED",
+      "pickup_code": "OAU-9P2X",
+      "paid_at": "2026-12-08T11:20:00Z",
+      "confirmed_at": "2026-12-09T15:10:00Z",
+      "allowed_actions": {
+        "can_report_dispute": false,
+        "can_rate_supplier": true
+      }
+    }
+  ],
+  "pending_suppliers_admin": [
+    {
+      "id": "sup_pending_01",
+      "supplier_type": "CAMPUS_VENDOR",
+      "business_name": "Sabo Grain & Egg Depot",
+      "whatsapp_phone": "08095551234",
+      "campus_landmark": "Sabo Market Stall 18 / Campus Gate",
+      "bank_code": "058",
+      "bank_name": "Guaranty Trust Bank",
+      "account_number": "0123456789",
+      "verified_account_name": "ADEWALE KUNLE MOSES",
+      "status": "PENDING_APPROVAL",
+      "bank_verified": true,
+      "created_at": "2026-12-12T08:40:00Z"
+    }
+  ]
+}
