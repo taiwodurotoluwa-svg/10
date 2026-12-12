@@ -41,7 +41,7 @@ ClassFundz already handles OAU dues collection, student-Gmail matric validation,
 5. **All Money in Integer Kobo (`BIGINT`):** Zero float rounding bugs (`₦12,500` = `1250000`). Convert to Naira *only* at the Novac boundary (verified by Goodness's Day-1 curl probe) or UI display.
 6. **Postgres from Day 1 (`[MAJOR 6]`):** Free Neon/Supabase Postgres from Saturday — zero SQLite → Postgres Monday night migration fires.
 7. **Zero Sleeping Background Workers (`[MAJOR 7]`):** Expiry and auto-refunds run via on-demand idempotent endpoints (`POST /api/admin/pools/{id}/process-expiry`) + lazy checks on read — also makes live refund demos effortless!
-8. **6-Char Scoped Pickup Codes (`[MINOR 8]`):** Alphanumeric `OAU-7K4M` (omitting `0/O/1/I`), scoped to `pool_id`, max 5 failed attempts, paired with a visual QR SVG on the student's Pickup Pass.
+8. **6-Char Scoped Pickup Codes (`[MINOR 8]`):** Alphanumeric `OAU-7K4M` (omitting `0/O/1/I`), `UNIQUE (supply_pool_id, pickup_code)`, max **10 failed attempts per pool** (`supply_pools.failed_pickup_attempts`), paired with a visual QR SVG on the student's Pickup Pass.
 9. **Clean Dependency Inversion (`payments/contracts.py`):** `payments/` NEVER imports SQLAlchemy or `backend.models`. Goodness tests against `FakePaymentDomainPort`; Taiwo tests against `MockNovacClient`.
 10. **Backend-Driven `allowed_actions`:** Every Pool and Order JSON includes `allowed_actions` booleans so Peace never has to duplicate escrow state-machine logic in React.
 

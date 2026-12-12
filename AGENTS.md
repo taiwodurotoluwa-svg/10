@@ -43,9 +43,10 @@ We are building a **two-sided OAU campus bulk-buying platform (Supply Pools + De
 1. **Contract is law:** `docs/shared/02-api-contracts.md` and `payments/contracts.py` are the single source of truth. All API JSON fields are `snake_case`.
 2. **All money is integer kobo (`BIGINT`):** Never use floats (`float`) for money in DB or Python calculations (`₦12,500` = `1250000` kobo). Convert to Naira **only** at the Novac HTTP client boundary (per Goodness's live sandbox check) or UI currency formatter.
 3. **Zero SQLAlchemy in `payments/`:** `payments/` must **never** import `backend` or `sqlalchemy`. Communicate strictly through `PaymentDomainPort` in `payments/contracts.py`.
-4. **Atomic DB guards for money:**
-   - Never check-then-act in Python for payment confirmation. Always use an atomic conditional `UPDATE ... WHERE novac_reference = :ref AND status = 'PENDING_PAYMENT'`.
-   - Always pre-write `payout_reference` (`UNIQUE`) to the DB *before* calling Novac `POST /api/v1/transfers`.
+4. **Atomic DB guards & anti-theft checks for money:**
+   - Never check-then-act in Python for payment confirmation. Always assert `result.amount_kobo == order.total_paid_kobo` first, then run an atomic conditional `UPDATE ... WHERE novac_reference = :ref AND status = 'PENDING_PAYMENT'`.
+   - Mask `external_ref` in public `escrow_ledger` responses (`OAU-RICE-***3D4E`), and enforce `order.student_id == actor.user_id` (or `ADMIN`) before returning `pickup_code` from `GET /api/payments/verify/{ref}` (`403 FORBIDDEN` otherwise).
+   - Always lock `payout_status = 'IN_PROGRESS'` and `payout_reference` (`UNIQUE`) in DB *before* calling Novac `POST /api/v1/transfers`.
 5. **Webhook as trigger, Verify as truth:** `POST /api/payments/webhooks/novac` MUST extract `transactionReference` and immediately call `GET /api/v1/checkout/{ref}/verify` server-to-server. Never trust webhook body status alone. Always return HTTP `200 OK` for valid/idempotent events.
 6. **Never expose secrets:** Never commit `.env` or `NOVAC_SECRET_KEY`. Never pass `NOVAC_SECRET_KEY` to `frontend/`. Update `.env.example` with placeholders only.
 7. **Honest sandbox behavior:** Never fake Novac Checkout, Verify, Webhooks, or Bank List. If Novac Sandbox restricts Transfers or Refunds due to pending KYC, use the explicit `NOVAC_SIMULATE_SETTLEMENT_ON_SANDBOX_LIMIT` env flag and log the real Novac response honestly.

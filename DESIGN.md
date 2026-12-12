@@ -88,7 +88,7 @@ Keep the app tight and polished around these **5 routes + 2 modals** (zero bloat
 - **Itemized Checkout Breakdown:** `Slot Price` + `Checkout & Escrow Fee` = `Total Payable` (explains why principal stays 100% intact in escrow!).
 - **"Join & Pay via Novac"** button (bound to `allowed_actions.can_join`) → redirects to `payment_redirect_url`.
 - **"Share to WhatsApp"** button (copies ready-made OAU hall invite text!).
-- **`/payment/callback?reference=...`:** Automatically calls `GET /api/payments/verify/{reference}`, displays verifying state → success/failed receipt → redirects cleanly to `/orders`.
+- **`/payment/callback`:** Reads reference via `reference || transactionReference || trxref || sessionStorage.getItem("last_pending_novac_ref")` (with JWT persisted in `localStorage`), automatically calls `GET /api/payments/verify/{ref}`, displays verifying state → success/failed receipt → redirects cleanly to `/orders`.
 
 ### View 4 — My Orders & Pickup Passes (`/orders`) + Modal 2: "Rate Supplier"
 - Lists the student's paid slots & statuses.
