@@ -22,6 +22,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
+# Local AI Review Bundles (never commit)
+reviews/
+
 # OS & Editors
 .DS_Store
 Thumbs.db
