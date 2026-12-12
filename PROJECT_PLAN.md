@@ -1,11 +1,11 @@
-# Project `10` — GDG OAU Builders Jam Hackathon (2026)
+# Project `10` — OAU Bulk Buy Platform (GDG OAU Builders Jam 2026)
 
 > **Event:** GDG OAU Builders Jam Hackathon (`build.gdgoau.com`)  
 > **Hackathon Window:** Mon, Dec 7 – Tue, Dec 15, 2026  
 > **Submission Deadline:** **Tue, Dec 15, 2026 at 11:59 PM WAT**  
 > **Prizes:** ₦225,000 total (1st: ₦100,000 · 2nd: ₦75,000 · 3rd: ₦50,000)  
-> **Visibility:** Private during development → switch to **Public** before final submission  
-> **Status:** Kickoff & Ideation (Repo codename `10` — rename once product name is locked)
+> **Visibility:** Private during development (`taiwodurotoluwa-svg/10`) → switch to **Public** before final submission  
+> **Status:** Product Architecture Draft (Finalizing details before generating per-person playbooks & API contract)
 
 ---
 
@@ -15,158 +15,146 @@
 1. **Team of exactly 3 builders**, and the **team lead must be an OAU student**.
 2. **Working Novac Payment API integration is mandatory** — projects without working Novac payments are **disqualified / not judged**.
 3. **Working software only** — not slides, mockups, or bare ideas.
-4. **Original work only.**
-5. **Registration Gate (CRITICAL):** Every single member (all 3) MUST sign up for a Novac account using the official GDG OAU referral link and upload a PNG/JPG screenshot showing their Novac account email on `build.gdgoau.com/register`. If any teammate's screenshot is missing or rejected, the **Final submission** button stays disabled.
-   - Official tracked Novac signup link:  
-     `https://www.app.novacpayment.com/register?utm_source=gdgife-builder-jam&utm_medium=community&utm_campaign=devrel`
+4. **AI & extra tools are 100% allowed** (*"Use any other tools you like, but projects without working Novac payments are not judged"*).
+5. **Registration Gate (CRITICAL):** All 3 teammates MUST sign up on Novac using the official GDG OAU referral link and upload their Novac email screenshot on `build.gdgoau.com/register`:
+   `https://www.app.novacpayment.com/register?utm_source=gdgife-builder-jam&utm_medium=community&utm_campaign=devrel`
 
 ### Judging Criteria (100%)
-| Weight | Criterion | What Wins Points |
+| Weight | Criterion | How Our Bulk Buy App Wins It |
 |---:|---|---|
-| **40%** | **Technical Implementation** | Clean code, reliability, real end-to-end **Novac Payment API** integration (checkout + server-side verification + webhooks/payouts/splits) |
-| **20%** | **Creativity & Innovation** | Original approach, thoughtful UX, smart use of Novac features beyond a bare checkout button |
-| **20%** | **Campus Impact** | Solves an everyday, tangible OAU student pain point |
-| **20%** | **Presentation & Demo** | Clear, confident live walkthrough + crisp demo video |
+| **40%** | **Technical Implementation** | Clean 3-part architecture + **4 real Novac APIs** (Checkout, Server Verify & Webhooks, Payouts/Transfers, Refunds + Bank Account Verification) + AI auto-sorting with deterministic fallback |
+| **20%** | **Creativity & Innovation** | Blue-ocean **demand-first OAU group buying** with instant AI sorting/clustering + pickup-QR escrow release (zero overlap with ClassFundz!) |
+| **20%** | **Campus Impact** | Saves OAU students **20–35%** on everyday inflation (bulk rice, garri, noodles, eggs, lab coats, textbooks, cooking gas, exam-break buses) |
+| **20%** | **Presentation & Demo** | Peace-led UI/UX & crisp 2-minute live `https://` demo showing post → AI auto-sort → Novac checkout → pickup confirm → Novac payout/refund |
 
 ### Required `/submit` Deliverables (Tue, Dec 15 @ 11:59 PM WAT)
-- [ ] **Project Name** (2–80 chars)
-- [ ] **About your project** (10–1,000 chars)
-- [ ] **Why this project?** — OAU campus impact (10–1,000 chars)
-- [ ] **How you used Novac** — exact endpoints & payment flows (10–1,000 chars)
-- [ ] **Live Project Link (`https://`)** — **REQUIRED** by the submit form
-- [ ] **Demo Video / Slides Link (`https://`)** — **REQUIRED** (YouTube/Loom/Drive)
+- [ ] **Project Name** (2–80 chars) — *TBD (e.g., BulkOAU / PoolBuy OAU / IfeBulk)*
+- [ ] **About / Why / How you used Novac** (each 10–1,000 chars)
+- [ ] **Live Project Link (`https://`)** — **REQUIRED** by `/submit`
+- [ ] **Demo Video / Slides Link (`https://`)** — **REQUIRED** (YouTube/Loom)
 - [ ] **Product Screenshot (PNG/JPG, < 1 MB)** — **REQUIRED**
-- [ ] **GitHub Repository Link (`https://`)** — switch repo `10` to Public before submitting
+- [ ] **GitHub Repository Link (`https://`)** — switch `taiwodurotoluwa-svg/10` to Public before submitting
 
 ---
 
-## 2. Team, Ownership & Locked Tech Stack
+## 2. Team Roles, Boundaries & Locked Stack
 
-| Member | GitHub | Assigned Part | Primary Folder(s) | Locked Stack |
+> **Doc Pattern (from `OPEN BUILD AI`):** Once this plan is finalized, we will generate strict folder boundaries, `docs/shared/02-api-contracts.md`, local mock `fixtures/`, `docs/requests.md`, a Peace-owned `DESIGN.md` (giving Peace **full creative authority** over visual identity, layout, typography, and colors), and individual playbooks in `docs/peace/`, `docs/duro/`, and `docs/goodness/`.
+
+| Member | GitHub | Assigned Ownership | Primary Folders | Locked Stack |
 |---|---|---|---|---|
-| **Peace (Oluwanifemi Ojewusi)** | `@Peaceyy28` | **Part 1 — Frontend & UI** | `frontend/` | **React (Vite) + JavaScript + HTML/CSS** (Tailwind CSS optional; Vercel/Netlify deploy) |
-| **Taiwo Durotoluwa** | `@taiwodurotoluwa-svg` | **Part 2 — Backend & Database** | `backend/` | **Python (FastAPI + SQLAlchemy/SQLModel)** + SQLite (local) / PostgreSQL (Supabase or Neon prod) |
-| **Goodness (Goodness Adewole)** | `@Goodyness-dev` | **Part 3 — Novac Payments, Integration & Demo** | `payments/` + `docs/` | **Python (`httpx` + Pydantic + FastAPI APIRouter)** mounted into `backend/`, `pytest` for payment tests, `ngrok`/`cloudflared` for local webhooks |
-
-### Why This Stack Split Is Optimal
-- **Peace** stays 100% in familiar territory (**HTML, CSS, JavaScript, React via Vite**) — fast dev server, zero SSR headaches, 1-click HTTPS deploy on Vercel/Netlify.
-- **Taiwo** builds cleanly in **Python (FastAPI)** with automatic interactive Swagger docs at `/docs`.
-- **Goodness** builds `payments/` as an isolated **Python package + FastAPI router** (`novac_client.py`, `schemas.py`, `router.py`, `webhooks.py`). Taiwo plugs it into `backend/main.py` with a single `app.include_router(novac_router)` line. That means:
-  - **Zero merge conflicts** (strict folder boundaries: `frontend/`, `backend/`, `payments/`).
-  - **One single deployed HTTPS backend** instead of maintaining two servers and cross-service auth.
-  - **Independent testing** via FastAPI `/docs` and `pytest`.
+| **Peace (Oluwanifemi Ojewusi)** | `@Peaceyy28` | **Part 1 — Frontend, UI/UX & Demo** *(Full creative authority over `DESIGN.md`, visual style, layout, demo script/video)* | `frontend/`, `DESIGN.md`, `docs/peace/` | **HTML, CSS, JavaScript + React (Vite)** *(or Vanilla HTML/CSS/JS — Peace's choice!)* · Vercel/Netlify deploy |
+| **Taiwo / DuroT (Taiwo Durotoluwa)** | `@taiwodurotoluwa-svg` | **Part 2 — Backend, Database, OAU Auth & AI Auto-Sorter** | `backend/`, `fixtures/`, `docs/duro/` | **Python (FastAPI + SQLAlchemy/SQLModel)** + SQLite (local) / Postgres (prod) + Gemini AI sorter w/ deterministic fallback |
+| **Goodness (Goodness Adewole)** | `@Goodyness-dev` | **Part 3 — Novac Payments & API Integration** | `payments/`, `docs/goodness/` | **Python (`httpx` + Pydantic + FastAPI `APIRouter` + `pytest`)** mounted into `backend/` via `app.include_router(...)` |
 
 ---
 
-## 3. OAU Campus + Novac API Idea Shortlist (Pick 1 Tonight)
+## 3. Product Design — How OAU Bulk Buy Works End-to-End
 
-Every option below is scoped for **4 days**, solves a **real OAU campus pain point**, and uses **deep Novac API features** (to maximize the 40% Technical score):
+### 3.1 Why Bulk Buy (and NOT Dues/ClassFundz)
+- **ClassFundz** already handles OAU student-Gmail matric verification, departmental/class dues, QR tickets, and visible rep withdrawals.
+- **Bulk Buy** is completely blue-ocean on OAU campus: instead of collecting mandatory dues, it **pools student buying power** to cut everyday campus costs by **20–35%** with **zero trust risk**.
 
-1. **OAU Dues, Levies & Event Pass Hub (Checkout + Split Payments + Webhooks + QR Receipts)**
-   - **Campus Pain:** Departmental, faculty, fellowship, and hostel dues on OAU rely on chaotic bank-transfer screenshots, fake receipts, and treasurers manually reconciling WhatsApp chats.
-   - **Novac Superpower:** Students pay via **Novac Checkout / Virtual Account** → **Webhooks** auto-verify and issue verifiable QR pass/receipts → **Split Payments** automatically route funds (e.g., Faculty vs. Department vs. Association) with live treasurer reconciliation.
-2. **Campus Food & Errand Escrow (New Buka / Sub / Gate Delivery) (Checkout + Payouts + Refunds)**
-   - **Campus Pain:** Paying campus food vendors or student errand runners upfront carries flaking/dispute risk, while pay-on-delivery hurts vendors.
-   - **Novac Superpower:** Buyer pays via **Novac Checkout** → order enters escrowed status → buyer shares a 4-digit release PIN on delivery → backend triggers **Novac Payouts** (or split between vendor & runner) and supports 1-click **Novac Refunds** if cancelled.
-3. **Hostel & Lodge Group Bill Pool (Virtual Accounts + Webhooks + Novac Bills API)**
-   - **Campus Pain:** Roommates (Awo, Faj, Angola, Mozambique, Moremi, Maintenance/Asherifa lodges) constantly chase contributions for light units, shared data/Wi-Fi, or group purchases.
-   - **Novac Superpower:** Create a group pool with a shared **Payment Link / Dedicated Virtual Account** → track who paid live via **Webhooks** → automatically purchase **Electricity / Data / Airtime** directly through the **Novac Bills API** once the goal is reached.
-4. **Verified OAU Student Marketplace (Textbooks, Lab Coats, Past Questions & Services) (Checkout + Split Payments)**
-   - **Campus Pain:** Fragmented WhatsApp status/group selling with scam risk and no searchable catalog.
-   - **Novac Superpower:** Verified student listings + **Novac Checkout** + **Split Payments** for automatic seller settlement + instant digital receipt/pickup code.
+### 3.2 OAU Student-Only Access Gate (Clean & Judge-Safe)
+- **OAU Student Verification:** Students sign in using their official **`@student.oauife.edu.ng`** email (via Google OAuth restricted to `hd=student.oauife.edu.ng` **or** 6-digit Email OTP — backend hard-rejects non-OAU domains like `@gmail.com`) + valid **OAU Matric Number** (`^[A-Z]{2,4}/\d{4}/\d{3,4}$`, e.g., `CSC/2023/045`, unique per account).
+- **Verified Badge:** Every buyer/requester gets a **"✓ Verified OAU Student"** badge.
+- **Judge Sandbox Switch (Crucial!):** Because a Novac/GDG judge on Dec 16–17 may not have an `@student.oauife.edu.ng` email, the login screen enforces the real `@student.oauife.edu.ng` rejection for normal signups **AND** offers a clearly labeled **"Judge Demo Access (Pre-verified Sandbox Student / Supplier)"** 1-click button so judges never get locked out of testing live Novac payments.
 
----
+### 3.3 Instant AI Auto-Sorting (Zero Location Field Required!)
+- Students do **not** have to enter delivery addresses, pickup logistics, or vendor details when listing an item. They simply type what they want (e.g., *"10kg Mama Gold rice, max ₦13k"*, *"Need a medium lab coat"*, *"2 cartons Indomie super pack"*).
+- The moment they upload an item, the backend **AI Auto-Sorter** (Gemini structured JSON + automatic Python keyword/fuzzy fallback if API quota hits):
+  1. Classifies it into a clean **Category** (`Foodstuffs & Groceries`, `Academics & Lab Gear`, `Hostel & Utilities`, `Exam-Break Transport`, `Essentials`).
+  2. Extracts a **Normalized Item Key** (so `"mama gold rice"`, `"bag of rice"`, and `"10kg rice"` all automatically cluster under `rice-50kg-bag`).
+  3. **Instant Pool Match:** Either immediately suggests an open bulk pool for that item (*"🔥 6 students already pooling 50kg Rice — join at ₦12,500/slot"*) **or** groups matching student requests into a live **Demand Pool** so suppliers can see real campus demand!
 
-## 4. Task Division — Three Main Parts
+### 3.4 How It Works for Suppliers (Realistic Campus Fulfillment — No Fake Speed Promises!)
+We do **not** promise fast doorstep delivery. Instead, fulfillment runs on **honest campus pickup hubs** (just like real OAU bulk buying):
+- **Who supplies the products?**
+  - **Verified Campus / Ile-Ife Bulk Suppliers** (wholesalers at New Buka, Campus Gate, Mayfair, Sabo, Lagere, campus bookshops, gas depots, or verified student bulk coordinators).
+  - Suppliers onboard with Business Name, Phone/WhatsApp, and a **bank account verified live via Novac's Bank Account Verification API**.
+- **Two clean ways a pool goes live:**
+  1. **Demand-First (Students Request → Supplier Claims):** Students upload items → AI auto-sorts & aggregates demand (e.g., *"10 OAU students want 50kg Rice"*) → a verified supplier views open demand pools and clicks **"Quote & Supply Pool"**, entering:
+     - **Bulk Unit Price** (and solo retail comparison price so students see exact savings!)
+     - **Target Minimum Slots** (e.g., 10 slots) & **Pool Funding Deadline**
+     - **Honest Pickup Point & Window** (e.g., *"SUB Car Park / Campus Gate · Ready 24–48 hrs after pool fills"* — transparent upfront before anyone pays!).
+  2. **Supplier Bulk Drop (Direct):** A verified supplier directly posts a pre-priced bulk pool (e.g., *"Saturday 50kg Rice Split — 10 slots @ ₦12,500 each · Pickup: SUB Car Park"*), which AI still auto-sorts into the right category automatically.
 
-Work runs in **3 parallel lanes** connected by a shared API contract (`docs/api-contract.md`). Nobody has to wait on anyone else to start.
+### 3.5 Four-Layer Money Safety Guarantee (How We Protect Students' Money)
+Judges WILL ask *"how do you stop scammers or suppliers from running away with students' money?"* Here is the exact **Novac-backed answer**:
 
-### Part 1 — Frontend & UI (`frontend/`) — Owner: Peace (`@Peaceyy28`)
-**Stack:** React (Vite) + HTML/CSS/JavaScript  
-**Goal:** Build a crisp, mobile-first, judge-ready web app that feels like a real OAU campus product.
-
-- [ ] **P1.1 Project & Design Setup:** Initialize Vite + React app in `frontend/`, set up clean CSS variables/design tokens, typography, and mobile-first layout shell.
-- [ ] **P1.2 Core User Flows (Mock-First):** Build all primary screens (Landing/Hero, Auth/Onboarding, Main OAU Campus Workflow, Dashboard/History) using a mock API adapter (`src/api/client.js`) so UI progresses without waiting on backend.
-- [ ] **P1.3 Payment UX States:** Build checkout button/form, redirect handoff to Novac checkout URL, callback verification page (`/payment/callback?reference=...`), loading/verifying spinner, verifiable receipt view (with QR/reference), and clean failed/retry state.
-- [ ] **P1.4 Live API Hookup:** Point `VITE_API_BASE_URL` at Taiwo's FastAPI backend and verify every screen against real responses.
-- [ ] **P1.5 Live HTTPS Deployment:** Deploy `frontend/` to Vercel or Netlify (`https://`) and verify mobile + desktop views.
-
----
-
-### Part 2 — Backend & Database (`backend/`) — Owner: Taiwo (`@taiwodurotoluwa-svg`)
-**Stack:** Python (FastAPI + SQLAlchemy/SQLModel + SQLite local / Postgres prod)  
-**Goal:** Own the database schema, authentication, core campus business logic, transaction ledger, and stable REST API.
-
-- [ ] **P2.1 API Contract & Schema Freeze:** Author `docs/api-contract.md` (endpoints, request/response JSON, error shapes) and DB models (`User`, core campus entities, and `Transaction` ledger with `reference`, `amount_kobo`/`amount`, `currency`, `status`, `novac_raw`, `created_at`, `updated_at`).
-- [ ] **P2.2 FastAPI App & Auth:** Scaffold `backend/main.py`, CORS middleware (allowing Peace's local + Vercel URLs), Pydantic settings (`config.py`), `/health`, and simple JWT/session auth.
-- [ ] **P2.3 Core Domain CRUD Endpoints:** Build all create/read/update/list endpoints for the chosen OAU campus product, testable via `/docs`.
-- [ ] **P2.4 Payment State Machine & Ledger Hooks:** Expose clean service functions (`mark_payment_pending`, `mark_payment_paid`, `mark_payment_failed`, `mark_payment_refunded`) with idempotency guards so Goodness's Novac webhook/verify layer can update DB state safely without double-crediting.
-- [ ] **P2.5 Live HTTPS Deployment:** Deploy FastAPI + Postgres (Render / Railway + Supabase / Neon) behind `https://`, mount Goodness's `payments` router, and share the live API base URL with Peace & Goodness.
-
----
-
-### Part 3 — Novac Payments, Integration & Demo (`payments/` + `docs/`) — Owner: Goodness (`@Goodyness-dev`)
-**Stack:** Python (`httpx` + Pydantic + FastAPI `APIRouter` + `pytest`)  
-**Goal:** Crush the mandatory **40% Technical / Novac Payment API** score, connect all 3 parts end-to-end, and package a winning submission.
-
-- [ ] **P3.1 Novac Merchant & Sandbox Setup:** Configure Test API keys (`NOVAC_PUBLIC_KEY`, `NOVAC_SECRET_KEY`), callback URL, and webhook URL in the Novac Dashboard (`Settings → API Settings`).
-- [ ] **P3.2 Novac Async Client (`payments/novac_client.py`):** Implement clean `httpx.AsyncClient` wrapper against `https://api.novacpayment.com/` covering:
-  - Initiate Checkout / Payment Link with unique `transaction_reference`
-  - Server-side **Verify Transaction** by reference (mandatory — never trust frontend redirect params alone!)
-  - At least 1 differentiating Novac capability matching our chosen idea (**Split Payments**, **Dedicated Virtual Accounts**, **Payouts**, **Refunds**, or **Bills API**)
-- [ ] **P3.3 Payment Router & Webhook Listener (`payments/router.py`, `payments/webhooks.py`):**
-  - `POST /api/payments/initiate` → creates pending ledger row via Taiwo's hook and returns Novac checkout URL + reference
-  - `GET /api/payments/verify/{reference}` → verifies directly with Novac API and updates ledger idempotently
-  - `POST /api/webhooks/novac` → checks source IP (`18.233.137.110`), verifies event, updates ledger idempotently, always returns HTTP `200 OK`
-- [ ] **P3.4 End-to-End Integration & QA:** Write `pytest` tests + run live checkout QA with Novac's official test cards (Success + Decline + 3DS OTP) on both local (`ngrok`/`cloudflared`) and deployed `https://` URLs.
-- [ ] **P3.5 Demo, Submission & Final Polish:**
-  - Verify all 3 teammates' Novac signup screenshots are approved on `build.gdgoau.com`.
-  - Capture a clean working product screenshot (PNG/JPG < 1 MB) and record a crisp 2-minute demo video showing real Novac checkout + server verification live.
-  - Draft and finalize all `/submit` fields before **Tue, Dec 15 @ 11:59 PM WAT** (and switch GitHub repo `10` to **Public**).
+1. **Escrow Hold — Never Pay Strangers Directly:**
+   - Students pay into the **platform's Novac account** via `POST /api/v1/initiate` (`CARD`, `PWBT` Bank Transfer, `USSD`), verified server-side via `GET /api/v1/checkout/{ref}/verify` + `POST /api/webhooks/novac`.
+   - Money **never** goes straight to an unverified person's personal account.
+2. **All-or-Nothing Auto-Refund (`POST /api/v1/refund`):**
+   - Every pool has a target slot count and deadline.
+   - If the pool **doesn't fill** by the deadline (or the supplier fails to fulfill / cancels), every paid buyer is refunded automatically via **Novac Refunds API**. Zero stranded funds!
+3. **Confirm-on-Pickup Payout Release (`Pickup QR / 4-Digit Release Code` → `POST /api/v1/transfers`):**
+   - When a pool hits 100% funded, funds stay **ESCROWED** until handover.
+   - Every paid buyer automatically receives a unique **Pickup QR Pass + 4-Digit Release Code** (e.g., `7492`).
+   - At the scheduled campus pickup point, the student **inspects their item first**, then hands over their QR / 4-digit code → supplier enters/scans it → marks that buyer's slot **`CONFIRMED_RECEIVED`**.
+   - Once buyer confirmations hit the release threshold (e.g., ≥ 70% confirmed — or on full confirmation in the demo!), the backend automatically fires **`POST /api/v1/transfers` (Novac Payouts)** to settle the supplier's verified bank account!
+4. **Transparent Pool Escrow Ledger:**
+   - Every pool displays a live, tamper-evident money state badge:
+     `OPEN_DEMAND` → `FUNDING` → `ESCROWED_LOCKED` → `READY_FOR_PICKUP` → `RELEASED_TO_SUPPLIER` *(or `REFUNDED`)* — with every verified Novac transaction reference visible for full accountability.
 
 ---
 
-## 5. 4-Day Sprint Schedule (Dec 11 – Dec 15, 2026)
+## 4. Exact Novac API Endpoints (Part 3 — Goodness)
 
-| Day | Focus | Key Milestone |
+| Novac API | Endpoint | Role in Bulk Buy |
 |---|---|---|
-| **Fri, Dec 11 (Tonight)** | Registration + Ideation + Contract | All 3 sign up on Novac (referral link) & `build.gdgoau.com`; pick idea; Taiwo drafts `docs/api-contract.md`. |
-| **Sat, Dec 12** | Parallel Core Build | Peace builds React UI w/ mocks; Taiwo builds FastAPI CRUD + DB; Goodness gets Novac Test Checkout + Verify + Webhook working in `payments/`. |
-| **Sun, Dec 13** | Integration + **5:00 PM WAT Live AMA** | Wire Peace ↔ Taiwo ↔ Goodness end-to-end; bring any Novac sandbox/webhook issues to the **5:00 PM WAT Live AMA & Troubleshooting** session! |
-| **Mon, Dec 14** | Deploy + Hardening | Deploy live `https://` FE + BE; run full end-to-end test payments (success, decline, webhook, receipt); fix edge cases. |
-| **Tue, Dec 15** | Demo + Submission (**11:59 PM WAT**) | Switch repo `10` to Public, record demo video, take screenshot, save `/submit` draft by **6:00 PM WAT**, lock **Final Submission** well before midnight. |
+| **Checkout Initiate** | `POST /api/v1/initiate` | Buyer pays for 1+ slots (`CARD,PWBT,USSD`, custom checkout title, `redirectUrl`) |
+| **Verify Transaction** | `GET /api/v1/checkout/{transactionRef}/verify` | Mandatory server-side verification after checkout redirect |
+| **Webhooks** | `POST /api/webhooks/novac` *(our endpoint)* | Background payment confirmation (IP whitelist `18.233.137.110`, idempotent, `200 OK`) |
+| **Bank Verification** | `GET/POST` Payout Banks & Verify Account | Verifies supplier's bank account name during onboarding before payouts |
+| **Payouts / Transfer** | `POST /api/v1/transfers` | Releases escrowed pool funds to supplier once buyers confirm pickup via QR/code |
+| **Refunds** | `POST /api/v1/refund` | Auto-refunds buyers if a pool expires unfilled or is cancelled |
 
 ---
 
-## 6. Novac Payment API Quick Reference
+## 5. High-Level 3-Part Breakdown (Playbooks Generated Once Plan Is Finalized)
 
-- **Docs Portal / LLM Index:** `https://developer.novacpayment.com/llms.txt` (and `https://novacpayment.mintlify.site`)
-- **Base URL (Test & Production):** `https://api.novacpayment.com/` *(environment is determined by Test vs. Live API keys)*
-- **Auth Header:** `Authorization: Bearer <NOVAC_SECRET_KEY>` (server-side only — never expose Secret Key in React!)
-- **Official Webhook Whitelist IP:** `18.233.137.110` (must always return `200 OK`; retries 3× every 5s on non-200)
-- **Official Sandbox Test Credentials:**
-  - **Success Card:** `5555555555554444` · Exp `12/30` · CVC `123` · PIN `1234`
-  - **Failed/Declined Card:** `1234567898765432` · Exp `12/30` · CVC `455` · PIN `567`
-  - **3DS / OTP:** Any 6 digits (e.g., `123456`)
+### Part 1 — Frontend, UI/UX & Demo (`frontend/`, `DESIGN.md`, `docs/peace/`) — **Peace (`@Peaceyy28`)**
+- **Creative Authority:** Full freedom over visual direction, colors, typography, layout, and component styling in `DESIGN.md` (mock-first against `fixtures/` so zero waiting on backend).
+- **Core Views:**
+  1. OAU Access Gate (School Email + Matric No + 1-click Judge Sandbox button)
+  2. Live Bulk Pools Feed + Category Tabs (AI-sorted) + "Request an Item" Quick Modal (item + budget only, instant AI sort + match preview!)
+  3. Pool Detail Page (slots progress bar, savings badge, pickup window, transparent escrow state, "Join & Pay with Novac", "Share to WhatsApp")
+  4. My Orders & Pickup QR Pass (payment callback verify state + 4-digit release code / QR pass)
+  5. Supplier Portal (view AI-grouped Demand Pools → Quote/Launch Pool → Enter Buyer 4-digit Pickup Code → Trigger Novac Payout)
+- **Demo Ownership:** Live deployment (`https://` Vercel/Netlify), product screenshot (< 1 MB), and crisp 2-minute demo walkthrough video.
+
+### Part 2 — Backend, Database, OAU Auth & AI Sorter (`backend/`, `fixtures/`, `docs/duro/`) — **Taiwo (`@taiwodurotoluwa-svg`)**
+- **Schema & API Contract:** Author `docs/shared/02-api-contracts.md` + mock JSON `fixtures/` (for Peace) + SQLAlchemy models (`User`, `Supplier`, `ItemRequest`, `BulkPool`, `PoolSlotPayment`, `EscrowLedgerEvent`).
+- **OAU Auth:** `@student.oauife.edu.ng` domain validation (Google OAuth / OTP) + Matric No regex/uniqueness + Judge Sandbox account + Supplier onboarding.
+- **AI Auto-Sorter:** `POST /api/requests` runs Gemini JSON classifier + normalizer + instant pool matcher (with deterministic keyword/fuzzy fallback).
+- **Escrow State Machine & Pickup Confirmation:** Generate 4-digit pickup codes / QR tokens, validate pickup handoffs, and expose idempotent hooks (`mark_slot_paid`, `trigger_pool_payout`, `trigger_pool_refunds`) for Goodness's `payments/` module.
+- **Live Hosting:** Mount Goodness's router in `backend/main.py` and deploy FastAPI + Postgres behind `https://` (Render/Railway + Supabase/Neon).
+
+### Part 3 — Novac Payments & API Integration (`payments/`, `docs/goodness/`) — **Goodness (`@Goodyness-dev`)**
+- **Novac Async Client (`payments/novac_client.py`):** Clean `httpx.AsyncClient` wrapper for Initiate Checkout, Verify Transaction, Bank List + Account Verify, Initiate Transfer (Payout), and Initiate Refund.
+- **Payments Router (`payments/router.py` & `payments/webhooks.py`):**
+  - `POST /api/payments/initiate` (creates pending slot + returns Novac `paymentRedirectUrl`)
+  - `GET /api/payments/verify/{reference}` (verifies with Novac + updates slot idempotently)
+  - `POST /api/webhooks/novac` (IP check `18.233.137.110`, idempotent update, `200 OK`)
+  - `POST /api/payments/pools/{pool_id}/release` (fires Novac Transfer to supplier once pickup threshold confirmed)
+  - `POST /api/payments/pools/{pool_id}/refund-all` (fires Novac Refunds if pool expires/cancels)
+- **Novac Dashboard & QA:** Own Test keys, configure webhook URL, test end-to-end with Novac test cards (`5555555555554444` success / `1234567898765432` decline / OTP `123456`) + `pytest` suite.
 
 ---
 
-## 7. Git & Repo Workflow
+## 6. Open Decisions to Finalize Before Generating Playbooks
+- [ ] **Product Name:** e.g., **BulkOAU**, **IfeBulk**, **PoolBuy OAU**, **OAUShare** (or another name!)
+- [ ] **OAU Student Email Verification Method:** Google Sign-In (`hd=student.oauife.edu.ng`) vs. Email OTP (`@student.oauife.edu.ng`)?
+- [ ] **Payout Release Threshold:** Release supplier payout at e.g. **70%+ buyer pickup confirmations** (or **100%** / instant when the single demo slot confirms)?
+- [ ] **Peace's Frontend Stack Confirmation:** React (Vite) vs. Vanilla HTML/CSS/JS (like `OPEN BUILD AI`) — her call!
 
-```text
-10/
-├── frontend/          # Part 1 — Peace (React + Vite + HTML/CSS/JS)
-├── backend/           # Part 2 — Taiwo (Python + FastAPI + DB)
-├── payments/          # Part 3 — Goodness (Python httpx + Novac API + webhooks + tests)
-├── docs/              # Shared API contract, architecture notes & demo assets
-├── PROJECT_PLAN.md    # This master plan
-├── .env.example       # Template env vars (NEVER commit real .env)
-└── README.md          # Repo overview & run instructions
-```
+---
 
-- Dedicated branches so merges stay clean:
-  - `part1/frontend` (Peace)
-  - `part2/backend` (Taiwo)
-  - `part3/novac-payments` (Goodness)
-- Never commit `.env` or Novac secret keys. Keep `.env.example` updated when adding env vars.
-- Pull `main` before opening a PR or merging at the end of each day.
+## 7. Sprint Schedule (Sat Dec 12 – Tue Dec 15 @ 11:59 PM WAT)
+| Day | Milestone |
+|---|---|
+| **Sat, Dec 12 (Today)** | Finalize plan → generate `docs/shared/02-api-contracts.md`, `DESIGN.md`, `fixtures/`, and Peace/Duro/Goodness playbooks → scaffold all 3 folders & start building in parallel. |
+| **Sun, Dec 13** | Wire Peace ↔ Taiwo ↔ Goodness end-to-end; attend **5:00 PM WAT Live AMA & Troubleshooting** if any Novac sandbox/payout/refund question comes up. |
+| **Mon, Dec 14** | Deploy live `https://` FE + BE; run full end-to-end test cycle (AI sort → Novac Checkout → Webhook → Pickup QR confirm → Novac Payout & Refund). |
+| **Tue, Dec 15** | Switch repo `10` to Public, Peace records 2-min demo video + captures screenshot (< 1 MB), verify all 3 Novac registration screenshots approved, lock `/submit` before **11:59 PM WAT**. |
