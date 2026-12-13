@@ -3,3 +3,23 @@
 Zero SQLAlchemy or backend imports allowed in this package.
 Communicate with the backend domain strictly through `payments.contracts.PaymentDomainPort`.
 """
+
+from payments.exceptions import (
+    NovacApiError,
+    PaymentError,
+    sanitize_log_value,
+    sanitize_provider_payload,
+)
+from payments.mock_novac import MockNovacClient
+from payments.novac_client import NovacClient, kobo_to_novac_amount, novac_amount_to_kobo
+
+__all__ = [
+    "MockNovacClient",
+    "NovacApiError",
+    "NovacClient",
+    "PaymentError",
+    "kobo_to_novac_amount",
+    "novac_amount_to_kobo",
+    "sanitize_log_value",
+    "sanitize_provider_payload",
+]
