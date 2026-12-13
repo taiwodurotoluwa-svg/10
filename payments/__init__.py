@@ -12,12 +12,16 @@ from payments.exceptions import (
 )
 from payments.mock_novac import MockNovacClient
 from payments.novac_client import NovacClient, kobo_to_novac_amount, novac_amount_to_kobo
+from payments.rate_limit import SlidingWindowRateLimiter
+from payments.router import create_payments_router
 
 __all__ = [
     "MockNovacClient",
     "NovacApiError",
     "NovacClient",
     "PaymentError",
+    "SlidingWindowRateLimiter",
+    "create_payments_router",
     "kobo_to_novac_amount",
     "novac_amount_to_kobo",
     "sanitize_log_value",
