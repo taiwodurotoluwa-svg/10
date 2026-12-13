@@ -7,10 +7,11 @@ Communicates with the domain strictly through `PaymentDomainPort` (`payments/con
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from payments.contracts import (
@@ -19,10 +20,11 @@ from payments.contracts import (
     InitiatePaymentRequest,
     NovacGatewayPort,
     PaymentDomainPort,
-    RefundResult,
+    VerifyBankAccountRequest,
 )
-from payments.exceptions import NovacApiError, PaymentError, sanitize_log_value
+from payments.exceptions import PaymentError, sanitize_log_value
 from payments.rate_limit import SlidingWindowRateLimiter
+from payments.webhooks import execute_overbook_refund, process_novac_webhook
 
 logger = logging.getLogger("payments.router")
 
@@ -87,10 +89,48 @@ def create_payments_router(
     auth_dep: AuthDependency,
     *,
     rate_limit_per_minute: int = 30,
+    webhook_allowed_ip: str | None = None,
+    webhook_secret: str | None = None,
 ) -> APIRouter:
     """Build the `/api/payments` router mounted by the backend application."""
     router = APIRouter(prefix="/api/payments", tags=["payments"])
     limiter = SlidingWindowRateLimiter(max_requests=rate_limit_per_minute, window_seconds=60.0)
+    resolved_allowed_ip = (
+        webhook_allowed_ip
+        if webhook_allowed_ip is not None
+        else os.environ.get("NOVAC_WEBHOOK_ALLOWED_IP", "18.233.137.110")
+    )
+    resolved_webhook_secret = (
+        webhook_secret
+        if webhook_secret is not None
+        else (os.environ.get("NOVAC_WEBHOOK_SECRET", "").strip() or None)
+    )
+
+    @router.get("/banks")
+    async def list_banks() -> JSONResponse:
+        try:
+            banks = await novac.list_banks("NG")
+        except Exception as exc:
+            return _handle_domain_exception(exc)
+        return _ok([bank.model_dump() for bank in banks])
+
+    @router.post("/banks/verify")
+    async def verify_bank_account(
+        req: VerifyBankAccountRequest,
+        actor: AuthenticatedActor = Depends(auth_dep),
+    ) -> JSONResponse:
+        if not await limiter.check(f"bank_verify:{actor.user_id}"):
+            return _err(
+                "RATE_LIMITED",
+                "Too many bank verification attempts. Please wait a minute and try again.",
+                status_code=429,
+            )
+
+        try:
+            verified = await novac.verify_bank_account(req.bank_code, req.account_number, "NGN")
+        except Exception as exc:
+            return _handle_domain_exception(exc)
+        return _ok(verified.model_dump(), no_store=True)
 
     @router.post("/initiate")
     async def initiate_payment(
@@ -104,7 +144,6 @@ def create_payments_router(
                 status_code=429,
             )
 
-        # Contract role gate: student or student-vendor with matric_no
         if actor.role != "STUDENT" and not actor.matric_no:
             return _err(
                 "FORBIDDEN",
@@ -178,36 +217,28 @@ def create_payments_router(
             return _handle_domain_exception(exc)
 
         if overbook_refund is not None:
-            try:
-                refund_res = await novac.initiate_refund(overbook_refund)
-            except NovacApiError as exc:
-                refund_res = RefundResult(
-                    supply_pool_id=overbook_refund.supply_pool_id,
-                    order_id=overbook_refund.order_id,
-                    refund_reference=overbook_refund.refund_reference,
-                    success=False,
-                    simulated_sandbox_fallback=False,
-                    provider_status="error",
-                    message=exc.message,
-                    target_pool_status=overbook_refund.target_pool_status,
-                    raw_payload={},
-                )
-            try:
-                refund_recorded = await domain_port.record_refund_result(refund_res)
-                if (
-                    isinstance(refund_recorded, dict)
-                    and "status" in refund_recorded
-                    and refund_recorded.get("id") == order_payload.get("id")
-                ):
-                    order_payload = refund_recorded
-                elif refund_res.success and "status" in order_payload:
-                    order_payload = {**order_payload, "status": "REFUNDED"}
-            except Exception:
-                logger.exception(
-                    "Failed to record overbook refund outcome for order_id=%s",
-                    sanitize_log_value(overbook_refund.order_id),
-                )
+            refund_res, refund_recorded = await execute_overbook_refund(
+                novac, domain_port, overbook_refund
+            )
+            if (
+                refund_recorded is not None
+                and "status" in refund_recorded
+                and refund_recorded.get("id") == order_payload.get("id")
+            ):
+                order_payload = refund_recorded
+            elif refund_res.success and "status" in order_payload:
+                order_payload = {**order_payload, "status": "REFUNDED"}
 
         return _ok(order_payload, no_store=True)
+
+    @router.post("/webhooks/novac")
+    async def novac_webhook(request: Request) -> JSONResponse:
+        return await process_novac_webhook(
+            request,
+            novac,
+            domain_port,
+            allowed_ip=resolved_allowed_ip,
+            webhook_secret=resolved_webhook_secret,
+        )
 
     return router
