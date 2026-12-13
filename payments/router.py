@@ -20,15 +20,18 @@ from payments.contracts import (
     InitiatePaymentRequest,
     NovacGatewayPort,
     PaymentDomainPort,
+    PoolRefundRequest,
+    RefundResult,
     VerifyBankAccountRequest,
 )
-from payments.exceptions import PaymentError, sanitize_log_value
+from payments.exceptions import NovacApiError, PaymentError, sanitize_log_value
 from payments.rate_limit import SlidingWindowRateLimiter
 from payments.webhooks import execute_overbook_refund, process_novac_webhook
 
 logger = logging.getLogger("payments.router")
 
 _REFERENCE_RE = re.compile(r"^[A-Za-z0-9._\-]{6,100}$")
+_POOL_ID_RE = re.compile(r"^[A-Za-z0-9._\-]{1,100}$")
 
 _NO_STORE_HEADERS = {
     "Cache-Control": "no-store",
@@ -239,6 +242,105 @@ def create_payments_router(
             domain_port,
             allowed_ip=resolved_allowed_ip,
             webhook_secret=resolved_webhook_secret,
+        )
+
+    @router.post("/pools/{pool_id}/release")
+    async def release_pool_payout(
+        pool_id: str,
+        actor: AuthenticatedActor = Depends(auth_dep),
+    ) -> JSONResponse:
+        if not await limiter.check(f"payout:{actor.user_id}"):
+            return _err(
+                "RATE_LIMITED",
+                "Too many payout release attempts. Please wait a minute and try again.",
+                status_code=429,
+            )
+
+        if not _POOL_ID_RE.fullmatch(pool_id):
+            return _err("INVALID_POOL_ID", "Supply pool ID format is invalid.", status_code=400)
+
+        try:
+            instruction = await domain_port.prepare_pool_payout(pool_id, actor)
+        except Exception as exc:
+            return _handle_domain_exception(exc)
+
+        try:
+            transfer_res = await novac.initiate_transfer(instruction)
+        except Exception as exc:
+            return _handle_domain_exception(exc)
+
+        try:
+            outcome = await domain_port.record_payout_result(pool_id, transfer_res)
+        except Exception as exc:
+            return _handle_domain_exception(exc)
+
+        return _ok(outcome, no_store=True)
+
+    @router.post("/pools/{pool_id}/refund-all")
+    async def refund_all_pool_orders(
+        pool_id: str,
+        req: PoolRefundRequest,
+        actor: AuthenticatedActor = Depends(auth_dep),
+    ) -> JSONResponse:
+        if not await limiter.check(f"refund_all:{actor.user_id}"):
+            return _err(
+                "RATE_LIMITED",
+                "Too many refund requests. Please wait a minute and try again.",
+                status_code=429,
+            )
+
+        if actor.role != "ADMIN":
+            return _err("FORBIDDEN", "Only admins can trigger pool refunds.", status_code=403)
+
+        if not _POOL_ID_RE.fullmatch(pool_id):
+            return _err("INVALID_POOL_ID", "Supply pool ID format is invalid.", status_code=400)
+
+        try:
+            instructions = await domain_port.prepare_pool_refunds(pool_id, req.reason, actor)
+        except Exception as exc:
+            return _handle_domain_exception(exc)
+
+        refunded_count = 0
+        failed_count = 0
+        pool_status: str | None = None
+
+        for instr in instructions:
+            try:
+                refund_res = await novac.initiate_refund(instr)
+            except NovacApiError as exc:
+                refund_res = RefundResult(
+                    supply_pool_id=instr.supply_pool_id,
+                    order_id=instr.order_id,
+                    refund_reference=instr.refund_reference,
+                    success=False,
+                    simulated_sandbox_fallback=False,
+                    provider_status="error",
+                    message=exc.message,
+                    target_pool_status=instr.target_pool_status,
+                    raw_payload={},
+                )
+
+            try:
+                recorded = await domain_port.record_refund_result(refund_res)
+            except Exception as exc:
+                return _handle_domain_exception(exc)
+
+            if refund_res.success:
+                refunded_count += 1
+            else:
+                failed_count += 1
+
+            if isinstance(recorded, dict) and recorded.get("pool_status"):
+                pool_status = str(recorded["pool_status"])
+
+        return _ok(
+            {
+                "supply_pool_id": pool_id,
+                "refunded_count": refunded_count,
+                "failed_count": failed_count,
+                "pool_status": pool_status or "EXPIRED_REFUNDED",
+            },
+            no_store=True,
         )
 
     return router
