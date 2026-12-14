@@ -127,3 +127,15 @@ export function maskExternalRef(ref) {
   if (ref.length <= 10) return `${ref.slice(0, 3)}***${ref.slice(-2)}`;
   return `${ref.slice(0, 6)}***${ref.slice(-4)}`;
 }
+
+export function formatDateTime(isoString) {
+  if (!isoString) return "";
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+  return date.toLocaleString("en-NG", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}

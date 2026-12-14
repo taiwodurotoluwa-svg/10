@@ -6,6 +6,8 @@ import { AuthModal } from "./components/AuthModal";
 import { LoginPage } from "./pages/LoginPage";
 import { MarketplacePage } from "./pages/MarketplacePage";
 import { DemandBoardPage } from "./pages/DemandBoardPage";
+import { PoolDetailPage } from "./pages/PoolDetailPage";
+import { PaymentCallbackPage } from "./pages/PaymentCallbackPage";
 import { ShellPreviewPage } from "./pages/ShellPreviewPage";
 import { BRAND } from "./config/brand";
 
@@ -38,26 +40,8 @@ function AppShell() {
         <Routes>
           <Route path="/" element={<MarketplacePage />} />
           <Route path="/demand" element={<DemandBoardPage />} />
-          <Route
-            path="/pools/:id"
-            element={
-              <ShellPreviewPage
-                viewName="Supply Pool Detail & Novac Checkout"
-                routeLabel="View 3a · /pools/:id"
-                milestoneHint="Next in P3: Escrow Progress Stepper, itemized fee breakdown, WhatsApp share, and Join & Pay via Novac."
-              />
-            }
-          />
-          <Route
-            path="/payment/callback"
-            element={
-              <ShellPreviewPage
-                viewName="Novac Payment Verification"
-                routeLabel="View 3b · /payment/callback"
-                milestoneHint="Next in P3: Reads ?reference=... or sessionStorage fallback, calls server verify with persisted JWT, and routes to /orders."
-              />
-            }
-          />
+          <Route path="/pools/:id" element={<PoolDetailPage />} />
+          <Route path="/payment/callback" element={<PaymentCallbackPage />} />
           <Route
             path="/orders"
             element={

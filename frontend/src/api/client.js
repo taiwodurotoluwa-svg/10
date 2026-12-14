@@ -1,6 +1,6 @@
 import marketplaceSeed from "../fixtures/marketplace_seed.json";
 import banksSeed from "../fixtures/banks_ng.json";
-import { computeCheckoutFeeKobo } from "./formatters";
+import { computeCheckoutFeeKobo, maskExternalRef } from "./formatters";
 import { canActAsBuyer, isAdminRole, isVerifiedSupplier } from "../utils/roles";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
@@ -10,6 +10,7 @@ export const USE_MOCKS = String(import.meta.env.VITE_USE_MOCKS ?? "true").trim()
 const TOKEN_KEY = "oau_bulkbuy_access_token";
 const USER_KEY = "oau_bulkbuy_active_user";
 const PENDING_REF_KEY = "last_pending_novac_ref";
+const MOCK_ORDERS_KEY = "oau_bulkbuy_mock_orders";
 
 function safeStorageGet(storage, key) {
   try {
@@ -77,6 +78,31 @@ export function clearPendingNovacRef() {
   safeStorageRemove(localStorage, PENDING_REF_KEY);
 }
 
+function readMockOrdersCache() {
+  try {
+    const raw = safeStorageGet(sessionStorage, MOCK_ORDERS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMockOrderCache(order) {
+  if (!order?.novac_reference) return;
+  const cache = readMockOrdersCache();
+  cache[order.novac_reference] = order;
+  safeStorageSet(sessionStorage, MOCK_ORDERS_KEY, JSON.stringify(cache));
+}
+
+function generateMockPickupCode() {
+  const chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  let suffix = "";
+  for (let i = 0; i < 4; i += 1) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `OAU-${suffix}`;
+}
+
 // ---------------------------------------------------------------------------
 // Mock State Store (used when VITE_USE_MOCKS=true)
 // Dynamically recomputes allowed_actions whenever Judge Sandbox role switches!
@@ -92,6 +118,40 @@ const mockDb = {
   recentLedgerEvents: clone(marketplaceSeed.admin_overview_mock.recent_ledger_events),
   pendingOtp: null,
 };
+
+function hydrateMockDbFromSession() {
+  const cachedOrders = Object.values(readMockOrdersCache());
+  for (const order of cachedOrders) {
+    if (order.status !== "PAID_IN_ESCROW" && order.status !== "CONFIRMED_RECEIVED") continue;
+    if (!mockDb.studentOrders.some((o) => o.novac_reference === order.novac_reference)) {
+      mockDb.studentOrders.unshift(order);
+    }
+    const pool = mockDb.supplyPools.find((p) => p.id === order.supply_pool_id);
+    if (pool) {
+      pool.paid_slots = Math.min(pool.max_slots, pool.paid_slots + order.quantity);
+      if (pool.paid_slots >= pool.min_slots && pool.status === "FUNDING") {
+        pool.status = "ESCROWED_LOCKED";
+      }
+      const masked = maskExternalRef(order.novac_reference);
+      if (!(pool.escrow_ledger || []).some((e) => e.external_ref === masked)) {
+        pool.escrow_ledger = [
+          {
+            id: `evt_cached_${order.id}`,
+            event_type: "CREDIT_ESCROW",
+            amount_kobo: order.unit_price_kobo * order.quantity,
+            external_ref: masked,
+            created_at: order.paid_at || new Date().toISOString(),
+          },
+          ...(pool.escrow_ledger || []),
+        ];
+      }
+    }
+  }
+}
+
+hydrateMockDbFromSession();
+
+const inFlightVerifies = new Map();
 
 function getActorOrdersForPool(poolId, actor) {
   if (!actor || !canActAsBuyer(actor)) return [];
@@ -598,7 +658,16 @@ export const apiClient = {
     if (!canActAsBuyer(actor)) {
       return { ok: true, data: { items: [] } };
     }
-    const items = mockDb.studentOrders
+    const cachedPaid = Object.values(readMockOrdersCache()).filter(
+      (o) => o.status !== "PENDING_PAYMENT"
+    );
+    const merged = [...mockDb.studentOrders];
+    for (const cached of cachedPaid) {
+      if (!merged.some((m) => m.novac_reference === cached.novac_reference)) {
+        merged.unshift(cached);
+      }
+    }
+    const items = merged
       .filter((o) => !o.user_id || o.user_id === actor.id)
       .map((o) => withActorOrderActions(o, actor));
     return { ok: true, data: { items } };
@@ -653,11 +722,35 @@ export const apiClient = {
     const fee_kobo = computeCheckoutFeeKobo(pool.slot_price_kobo, qty);
     const total_paid_kobo = principal_kobo + fee_kobo;
     const novac_reference = `OAU-MOCK-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+    const order_id = `ord_mock_${Date.now()}`;
+
+    const pendingOrder = {
+      id: order_id,
+      user_id: actor.id,
+      supply_pool_id: pool.id,
+      pool_title: pool.title,
+      pool_status: pool.status,
+      pickup_location: pool.pickup_location,
+      pickup_window: pool.pickup_window,
+      supplier_id: pool.supplier?.id || "",
+      supplier_name: pool.supplier?.business_name || "OAU Verified Supplier",
+      quantity: qty,
+      unit_price_kobo: pool.slot_price_kobo,
+      fee_kobo,
+      total_paid_kobo,
+      novac_reference,
+      status: "PENDING_PAYMENT",
+      pickup_code: null,
+      paid_at: null,
+      confirmed_at: null,
+    };
+    saveMockOrderCache(pendingOrder);
     savePendingNovacRef(novac_reference);
+
     return {
       ok: true,
       data: {
-        order_id: `ord_mock_${Date.now()}`,
+        order_id,
         novac_reference,
         payment_redirect_url: `/payment/callback?reference=${novac_reference}`,
         principal_kobo,
@@ -665,5 +758,94 @@ export const apiClient = {
         total_paid_kobo,
       },
     };
+  },
+
+  async verifyPayment(reference) {
+    const cleanRef = String(reference || "").trim();
+    if (!cleanRef) {
+      return mockError("NOT_FOUND", "Missing payment reference.", 400);
+    }
+    if (inFlightVerifies.has(cleanRef)) {
+      return inFlightVerifies.get(cleanRef);
+    }
+
+    const promise = (async () => {
+      if (!USE_MOCKS) {
+        const res = await requestLive(`/api/payments/verify/${encodeURIComponent(cleanRef)}`);
+        if (res.ok && res.data?.status && res.data.status !== "PENDING_PAYMENT") {
+          clearPendingNovacRef();
+        }
+        return res;
+      }
+
+      const actor = getStoredUser();
+      if (!actor) {
+        return mockError("UNAUTHORIZED", "Please sign in to verify your payment.", 401);
+      }
+
+      let order =
+        mockDb.studentOrders.find((o) => o.novac_reference === cleanRef) ||
+        readMockOrdersCache()[cleanRef];
+
+      if (!order) {
+        clearPendingNovacRef();
+        return mockError("NOT_FOUND", `No payment order found for reference ${cleanRef}.`, 404);
+      }
+
+      if (order.user_id && order.user_id !== actor.id && !isAdminRole(actor)) {
+        return mockError("FORBIDDEN", "You do not have permission to verify this payment.", 403);
+      }
+
+      if (order.status === "PENDING_PAYMENT") {
+        const pool = mockDb.supplyPools.find((p) => p.id === order.supply_pool_id);
+        const nowIso = new Date().toISOString();
+
+        if (pool && pool.paid_slots + order.quantity > pool.max_slots) {
+          order.status = "OVERBOOKED_REFUND_PENDING";
+          saveMockOrderCache(order);
+          clearPendingNovacRef();
+          return { ok: true, data: withActorOrderActions(order, actor) };
+        }
+
+        order.status = "PAID_IN_ESCROW";
+        order.paid_at = nowIso;
+        order.pickup_code = generateMockPickupCode();
+
+        if (pool) {
+          pool.paid_slots += order.quantity;
+          if (pool.paid_slots >= pool.min_slots && pool.status === "FUNDING") {
+            pool.status = "ESCROWED_LOCKED";
+          }
+          order.pool_status = pool.status;
+          pool.escrow_ledger = [
+            {
+              id: `evt_mock_${Date.now()}`,
+              event_type: "CREDIT_ESCROW",
+              amount_kobo: order.unit_price_kobo * order.quantity,
+              external_ref: maskExternalRef(cleanRef),
+              created_at: nowIso,
+            },
+            ...(pool.escrow_ledger || []),
+          ];
+        }
+
+        if (!mockDb.studentOrders.some((o) => o.novac_reference === cleanRef)) {
+          mockDb.studentOrders.unshift(order);
+        }
+        saveMockOrderCache(order);
+      }
+
+      if (order.status !== "PENDING_PAYMENT") {
+        clearPendingNovacRef();
+      }
+      return { ok: true, data: withActorOrderActions(order, actor) };
+    })();
+
+    inFlightVerifies.set(cleanRef, promise);
+    try {
+      return await promise;
+    } finally {
+      inFlightVerifies.delete(cleanRef);
+    }
   },
 };

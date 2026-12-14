@@ -1,0 +1,118 @@
+.callback-wrap {
+  max-width: 560px;
+  margin: 24px auto;
+}
+
+.callback-card {
+  padding: 32px 26px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.callback-icon-ring {
+  width: 60px;
+  height: 60px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+}
+
+.callback-icon-ring.is-verifying {
+  background: var(--status-escrow-bg);
+  color: var(--status-escrow);
+}
+
+.callback-icon-ring.is-success {
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+
+.callback-icon-ring.is-refunding {
+  background: var(--status-warning-bg);
+  color: var(--status-warning);
+}
+
+.callback-icon-ring.is-error {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+}
+
+.callback-spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.callback-receipt {
+  width: 100%;
+  text-align: left;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.callback-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.callback-line strong,
+.callback-line .mono {
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.callback-code-box {
+  width: 100%;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  border: 2px dashed var(--brand-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.callback-pickup-code {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--brand-primary);
+}
+
+.callback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+  width: 100%;
+}
+
+@media (max-width: 480px) {
+  .callback-card {
+    padding: 22px 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .callback-spin {
+    animation: none;
+  }
+}
