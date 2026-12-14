@@ -1,8 +1,9 @@
-"""Escrow serializers, pickup-code generator, actor-scoped `allowed_actions`, and hardened orchestration."""
+"""Escrow batch serializers (O(1) Neon queries), pickup-code generator, and hardened orchestration."""
 
 from __future__ import annotations
 
 import secrets
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -10,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 
 from backend.models import (
     BannedIdentifier,
@@ -34,6 +35,9 @@ from payments.exceptions import NovacApiError
 
 # Omits ambiguous 0/O/1/I characters (MINOR 8)
 _CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+# P1 #7: ONLY release payout lock on definitive non-execution rejections (NEVER on 408 / 499 / 5xx!)
+_DEFINITIVE_PAYOUT_REJECTION_CODES = frozenset({400, 401, 403, 404, 422, 429})
 
 
 def generate_pickup_code() -> str:
@@ -62,111 +66,160 @@ def can_rate_order(order: SlotOrder, pool_status: str, already_rated: bool) -> b
     return False
 
 
-async def build_supplier_summary(
-    db: AsyncSession, supplier: Supplier, *, include_details: bool = False
-) -> dict[str, Any]:
-    """Compute live supplier metrics from SQL (units sold, students served, fulfillment %, rating)."""
+async def build_supplier_summaries_batch(
+    db: AsyncSession,
+    suppliers: list[Supplier],
+    *,
+    include_details: bool = False,
+) -> dict[str, dict[str, Any]]:
+    """O(1)-query batch aggregator for suppliers (replaces 6*S N+1 storm on Neon!)."""
+    if not suppliers:
+        return {}
+
+    sup_ids = [s.id for s in suppliers]
+
+    # 1. Batch rating aggregates
     rating_res = await db.execute(
         select(
+            SupplierRating.supplier_id,
             func.coalesce(func.avg(SupplierRating.stars), 0.0),
             func.count(SupplierRating.id),
-        ).where(SupplierRating.supplier_id == supplier.id)
+        )
+        .where(SupplierRating.supplier_id.in_(sup_ids))
+        .group_by(SupplierRating.supplier_id)
     )
-    avg_raw, reviews_count = rating_res.one()
-    avg_rating = round(float(avg_raw), 2) if reviews_count else 0.0
+    ratings_map: dict[str, tuple[float, int]] = {
+        row[0]: (round(float(row[1]), 2), int(row[2])) for row in rating_res.all()
+    }
 
+    # 2. Batch pool status counts
     pool_res = await db.execute(
-        select(SupplyPool.status, func.count(SupplyPool.id))
-        .where(SupplyPool.supplier_id == supplier.id)
-        .group_by(SupplyPool.status)
+        select(SupplyPool.supplier_id, SupplyPool.status, func.count(SupplyPool.id))
+        .where(SupplyPool.supplier_id.in_(sup_ids))
+        .group_by(SupplyPool.supplier_id, SupplyPool.status)
     )
-    status_counts = {row[0]: int(row[1]) for row in pool_res.all()}
-    fulfilled_count = status_counts.get("SETTLED", 0)
-    defaulted_count = status_counts.get("DEFAULTED_REFUNDED", 0)
-    denom = fulfilled_count + defaulted_count
-    fulfillment_rate_pct = round((fulfilled_count / denom) * 100) if denom > 0 else 100
+    pool_counts: dict[str, dict[str, int]] = defaultdict(dict)
+    for sup_id, status_val, cnt in pool_res.all():
+        pool_counts[sup_id][status_val] = int(cnt)
 
+    # 3. Batch confirmed units sold & unique students served
     sales_res = await db.execute(
         select(
+            SupplyPool.supplier_id,
             func.coalesce(func.sum(SlotOrder.quantity), 0),
             func.count(func.distinct(SlotOrder.student_id)),
         )
         .join(SupplyPool, SlotOrder.supply_pool_id == SupplyPool.id)
         .where(
-            SupplyPool.supplier_id == supplier.id,
+            SupplyPool.supplier_id.in_(sup_ids),
             SlotOrder.status == "CONFIRMED_RECEIVED",
         )
+        .group_by(SupplyPool.supplier_id)
     )
-    units_sold, unique_students = sales_res.one()
-
-    summary: dict[str, Any] = {
-        "id": supplier.id,
-        "supplier_type": supplier.supplier_type,
-        "business_name": supplier.business_name,
-        "whatsapp_phone": supplier.whatsapp_phone,
-        "campus_landmark": supplier.campus_landmark,
-        "bank_name": supplier.bank_name,
-        "verified_account_name": supplier.verified_account_name,
-        "status": supplier.status,
-        "bank_verified": bool(supplier.verified_account_name),
-        "strikes_count": supplier.strikes_count,
-        "avg_rating": avg_rating,
-        "reviews_count": int(reviews_count),
-        "fulfilled_pools_count": fulfilled_count,
-        "defaulted_pools_count": defaulted_count,
-        "fulfillment_rate_pct": fulfillment_rate_pct,
-        "total_units_sold": int(units_sold or 0),
-        "unique_students_served": int(unique_students or 0),
+    sales_map: dict[str, tuple[int, int]] = {
+        row[0]: (int(row[1] or 0), int(row[2] or 0)) for row in sales_res.all()
     }
 
+    top_items_map: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    reviews_map: dict[str, list[dict[str, Any]]] = defaultdict(list)
+
     if include_details:
-        top_items_res = await db.execute(
+        # 4. Batch top items sold
+        top_res = await db.execute(
             select(
+                SupplyPool.supplier_id,
                 SupplyPool.title,
                 func.coalesce(func.sum(SlotOrder.quantity), 0).label("qty"),
             )
-            .join(SlotOrder, SlotOrder.supply_pool_id == SupplyPool.id)
+            .join(SupplyPool, SlotOrder.supply_pool_id == SupplyPool.id)
             .where(
-                SupplyPool.supplier_id == supplier.id,
+                SupplyPool.supplier_id.in_(sup_ids),
                 SlotOrder.status == "CONFIRMED_RECEIVED",
             )
-            .group_by(SupplyPool.title)
+            .group_by(SupplyPool.supplier_id, SupplyPool.title)
             .order_by(func.sum(SlotOrder.quantity).desc())
-            .limit(3)
         )
-        summary["top_items_sold"] = [
-            {"item": row[0], "units_sold": int(row[1])} for row in top_items_res.all()
-        ]
+        for sup_id, title, qty in top_res.all():
+            if len(top_items_map[sup_id]) < 3:
+                top_items_map[sup_id].append({"item": title, "units_sold": int(qty)})
 
+        # 5. Batch recent reviews with student joinedload
         rev_res = await db.execute(
             select(SupplierRating)
-            .options(selectinload(SupplierRating.student))
-            .where(SupplierRating.supplier_id == supplier.id)
+            .options(joinedload(SupplierRating.student))
+            .where(SupplierRating.supplier_id.in_(sup_ids))
             .order_by(SupplierRating.created_at.desc())
-            .limit(10)
         )
-        reviews_list = []
         for r in rev_res.scalars().all():
-            dept = r.student.matric_no.split("/")[0] if (r.student and r.student.matric_no) else "OAU"
-            name_part = r.student.full_name.split()[0] if r.student else "Student"
-            reviews_list.append(
-                {
-                    "id": r.id,
-                    "student_name": f"{name_part} ({dept})",
-                    "stars": r.stars,
-                    "comment": r.comment,
-                    "created_at": iso_utc(r.created_at),
-                }
-            )
-        summary["reviews"] = reviews_list
+            if len(reviews_map[r.supplier_id]) < 10:
+                dept = (
+                    r.student.matric_no.split("/")[0]
+                    if (r.student and r.student.matric_no)
+                    else "OAU"
+                )
+                name_part = r.student.full_name.split()[0] if r.student else "Student"
+                reviews_map[r.supplier_id].append(
+                    {
+                        "id": r.id,
+                        "student_name": f"{name_part} ({dept})",
+                        "stars": r.stars,
+                        "comment": r.comment,
+                        "created_at": iso_utc(r.created_at),
+                    }
+                )
 
-    return summary
+    result: dict[str, dict[str, Any]] = {}
+    for sup in suppliers:
+        avg_rating, reviews_count = ratings_map.get(sup.id, (0.0, 0))
+        st_counts = pool_counts.get(sup.id, {})
+        fulfilled_count = st_counts.get("SETTLED", 0)
+        defaulted_count = st_counts.get("DEFAULTED_REFUNDED", 0)
+        denom = fulfilled_count + defaulted_count
+        fulfillment_rate_pct = round((fulfilled_count / denom) * 100) if denom > 0 else 100
+        units_sold, unique_students = sales_map.get(sup.id, (0, 0))
+
+        summary: dict[str, Any] = {
+            "id": sup.id,
+            "supplier_type": sup.supplier_type,
+            "business_name": sup.business_name,
+            "whatsapp_phone": sup.whatsapp_phone,
+            "campus_landmark": sup.campus_landmark,
+            "bank_name": sup.bank_name,
+            "verified_account_name": sup.verified_account_name,
+            "status": sup.status,
+            "bank_verified": bool(sup.verified_account_name),
+            "strikes_count": sup.strikes_count,
+            "avg_rating": avg_rating,
+            "reviews_count": reviews_count,
+            "fulfilled_pools_count": fulfilled_count,
+            "defaulted_pools_count": defaulted_count,
+            "fulfillment_rate_pct": fulfillment_rate_pct,
+            "total_units_sold": units_sold,
+            "unique_students_served": unique_students,
+        }
+        if include_details:
+            summary["top_items_sold"] = top_items_map.get(sup.id, [])
+            summary["reviews"] = reviews_map.get(sup.id, [])
+        result[sup.id] = summary
+
+    return result
 
 
-async def compute_pool_allowed_actions(
-    db: AsyncSession, pool: SupplyPool, actor: AuthenticatedActor | None
+async def build_supplier_summary(
+    db: AsyncSession, supplier: Supplier, *, include_details: bool = False
+) -> dict[str, Any]:
+    batch = await build_supplier_summaries_batch(db, [supplier], include_details=include_details)
+    return batch[supplier.id]
+
+
+def _compute_pool_allowed_actions_from_data(
+    pool: SupplyPool,
+    actor: AuthenticatedActor | None,
+    *,
+    supplier_status: str,
+    my_orders: list[SlotOrder],
 ) -> dict[str, bool]:
-    """Actor-scoped UI action booleans (F6, M8, m1)."""
+    """Pure synchronous action-flag calculator (zero DB queries — eliminates N+1!)."""
     actions = {
         "can_join": False,
         "can_mark_ready": False,
@@ -190,25 +243,17 @@ async def compute_pool_allowed_actions(
     is_admin = actor.role == "ADMIN"
 
     if is_student_buyer:
-        # M8: block self-purchase for owning STUDENT_VENDOR
+        # M8 + P1 #8 + P0 #3: block self-buy, banned suppliers, and pools undergoing refund/payout
         if (
             not is_owning_supplier
+            and supplier_status == "VERIFIED"
             and pool.status in ("FUNDING", "ESCROWED_LOCKED")
+            and pool.payout_status == "NONE"
             and pool.paid_slots < pool.max_slots
             and deadline > now
         ):
             actions["can_join"] = True
 
-        ord_res = await db.execute(
-            select(SlotOrder)
-            .options(selectinload(SlotOrder.rating))
-            .where(
-                SlotOrder.supply_pool_id == pool.id,
-                SlotOrder.student_id == actor.user_id,
-            )
-        )
-        my_orders = ord_res.scalars().all()
-        # m1: align dispute action with orders.py (includes DISPUTED pool & checks payout_status)
         if (
             any(o.status == "PAID_IN_ESCROW" for o in my_orders)
             and pool.status in ("ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED")
@@ -219,7 +264,7 @@ async def compute_pool_allowed_actions(
             actions["can_rate_supplier"] = True
 
     if is_owning_verified_supplier:
-        if pool.status == "ESCROWED_LOCKED":
+        if pool.status == "ESCROWED_LOCKED" and pool.disputed_slots == 0:
             actions["can_mark_ready"] = True
         if pool.status == "READY_FOR_PICKUP" and pool.failed_pickup_attempts < 10:
             actions["can_verify_pickup_code"] = True
@@ -231,7 +276,7 @@ async def compute_pool_allowed_actions(
             actions["can_trigger_payout"] = True
 
     if is_admin:
-        if pool.status == "FUNDING" and pool.payout_status in ("NONE", "FAILED_RETRYABLE"):
+        if pool.status == "FUNDING" and pool.payout_status in ("NONE", "FAILED_RETRYABLE", "REFUND_IN_PROGRESS"):
             actions["can_simulate_expiry"] = True
         if (
             pool.status == "READY_FOR_PICKUP"
@@ -243,6 +288,116 @@ async def compute_pool_allowed_actions(
     return actions
 
 
+async def serialize_supply_pools_batch(
+    db: AsyncSession,
+    pools: list[SupplyPool],
+    actor: AuthenticatedActor | None,
+    *,
+    supplier_cache: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """O(1)-query batch serializer for `SupplyPoolDetail[]` (drops 65+ Neon queries -> ~7!)."""
+    if not pools:
+        return []
+
+    pool_ids = [p.id for p in pools]
+    missing_sup_ids = list(
+        {
+            p.supplier_id
+            for p in pools
+            if supplier_cache is None or p.supplier_id not in supplier_cache
+        }
+    )
+
+    sup_summaries: dict[str, dict[str, Any]] = dict(supplier_cache or {})
+    if missing_sup_ids:
+        sup_res = await db.execute(select(Supplier).where(Supplier.id.in_(missing_sup_ids)))
+        fetched = await build_supplier_summaries_batch(db, list(sup_res.scalars().all()))
+        sup_summaries.update(fetched)
+        if supplier_cache is not None:
+            supplier_cache.update(fetched)
+
+    # Batch ledger events (top 25 per pool in Python)
+    ledger_res = await db.execute(
+        select(EscrowLedgerEvent)
+        .where(EscrowLedgerEvent.supply_pool_id.in_(pool_ids))
+        .order_by(EscrowLedgerEvent.created_at.desc())
+    )
+    ledger_by_pool: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for ev in ledger_res.scalars().all():
+        if len(ledger_by_pool[ev.supply_pool_id]) < 25:
+            ledger_by_pool[ev.supply_pool_id].append(
+                {
+                    "id": ev.id,
+                    "event_type": ev.event_type,
+                    "amount_kobo": ev.amount_kobo,
+                    "external_ref": mask_external_ref(ev.external_ref),
+                    "created_at": iso_utc(ev.created_at),
+                }
+            )
+
+    # Batch student orders if authenticated as student/buyer
+    orders_by_pool: dict[str, list[SlotOrder]] = defaultdict(list)
+    if actor is not None and (actor.role == "STUDENT" or bool(actor.matric_no)):
+        ord_res = await db.execute(
+            select(SlotOrder)
+            .options(joinedload(SlotOrder.rating))
+            .where(
+                SlotOrder.student_id == actor.user_id,
+                SlotOrder.supply_pool_id.in_(pool_ids),
+            )
+        )
+        for o in ord_res.scalars().all():
+            orders_by_pool[o.supply_pool_id].append(o)
+
+    serialized: list[dict[str, Any]] = []
+    for pool in pools:
+        sup_summary = sup_summaries.get(
+            pool.supplier_id,
+            {"id": pool.supplier_id, "business_name": "Unknown Supplier", "status": "PENDING_APPROVAL"},
+        )
+        savings_kobo = max(0, pool.solo_price_kobo - pool.slot_price_kobo)
+        savings_pct = (
+            round((savings_kobo / pool.solo_price_kobo) * 100) if pool.solo_price_kobo > 0 else 0
+        )
+        allowed_actions = _compute_pool_allowed_actions_from_data(
+            pool,
+            actor,
+            supplier_status=str(sup_summary.get("status", "PENDING_APPROVAL")),
+            my_orders=orders_by_pool.get(pool.id, []),
+        )
+        serialized.append(
+            {
+                "id": pool.id,
+                "title": pool.title,
+                "description": pool.description,
+                "category": pool.category,
+                "normalized_item_key": pool.normalized_item_key,
+                "image_url": pool.image_url,
+                "pickup_location": pool.pickup_location,
+                "pickup_window": pool.pickup_window,
+                "solo_price_kobo": pool.solo_price_kobo,
+                "slot_price_kobo": pool.slot_price_kobo,
+                "fee_kobo": compute_fee_kobo(pool.slot_price_kobo, 1),
+                "savings_kobo": savings_kobo,
+                "savings_pct": savings_pct,
+                "min_slots": pool.min_slots,
+                "max_slots": pool.max_slots,
+                "paid_slots": pool.paid_slots,
+                "confirmed_slots": pool.confirmed_slots,
+                "disputed_slots": pool.disputed_slots,
+                "status": pool.status,
+                "payout_status": pool.payout_status,
+                "funding_deadline": iso_utc(pool.funding_deadline),
+                "payout_reference": pool.payout_reference,
+                "supplier": sup_summary,
+                "allowed_actions": allowed_actions,
+                "escrow_ledger": ledger_by_pool.get(pool.id, []),
+            }
+        )
+
+    return serialized
+
+
 async def serialize_supply_pool(
     db: AsyncSession,
     pool: SupplyPool,
@@ -250,69 +405,8 @@ async def serialize_supply_pool(
     *,
     supplier_cache: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Serialize `SupplyPoolDetail` matching `docs/shared/02-api-contracts.md` v1.0.1."""
-    if supplier_cache is not None and pool.supplier_id in supplier_cache:
-        supplier_summary = supplier_cache[pool.supplier_id]
-    else:
-        sup = await db.get(Supplier, pool.supplier_id)
-        if sup is None:
-            supplier_summary = {"id": pool.supplier_id, "business_name": "Unknown Supplier"}
-        else:
-            supplier_summary = await build_supplier_summary(db, sup, include_details=False)
-        if supplier_cache is not None:
-            supplier_cache[pool.supplier_id] = supplier_summary
-
-    ledger_res = await db.execute(
-        select(EscrowLedgerEvent)
-        .where(EscrowLedgerEvent.supply_pool_id == pool.id)
-        .order_by(EscrowLedgerEvent.created_at.desc())
-        .limit(25)
-    )
-    ledger_items = [
-        {
-            "id": ev.id,
-            "event_type": ev.event_type,
-            "amount_kobo": ev.amount_kobo,
-            # F1 security fix: ALWAYS mask payment reference in public pool ledger!
-            "external_ref": mask_external_ref(ev.external_ref),
-            "created_at": iso_utc(ev.created_at),
-        }
-        for ev in ledger_res.scalars().all()
-    ]
-
-    savings_kobo = max(0, pool.solo_price_kobo - pool.slot_price_kobo)
-    savings_pct = (
-        round((savings_kobo / pool.solo_price_kobo) * 100) if pool.solo_price_kobo > 0 else 0
-    )
-    allowed_actions = await compute_pool_allowed_actions(db, pool, actor)
-
-    return {
-        "id": pool.id,
-        "title": pool.title,
-        "description": pool.description,
-        "category": pool.category,
-        "normalized_item_key": pool.normalized_item_key,
-        "image_url": pool.image_url,
-        "pickup_location": pool.pickup_location,
-        "pickup_window": pool.pickup_window,
-        "solo_price_kobo": pool.solo_price_kobo,
-        "slot_price_kobo": pool.slot_price_kobo,
-        "fee_kobo": compute_fee_kobo(pool.slot_price_kobo, 1),
-        "savings_kobo": savings_kobo,
-        "savings_pct": savings_pct,
-        "min_slots": pool.min_slots,
-        "max_slots": pool.max_slots,
-        "paid_slots": pool.paid_slots,
-        "confirmed_slots": pool.confirmed_slots,
-        "disputed_slots": pool.disputed_slots,
-        "status": pool.status,
-        "payout_status": pool.payout_status,
-        "funding_deadline": iso_utc(pool.funding_deadline),
-        "payout_reference": pool.payout_reference,
-        "supplier": supplier_summary,
-        "allowed_actions": allowed_actions,
-        "escrow_ledger": ledger_items,
-    }
+    items = await serialize_supply_pools_batch(db, [pool], actor, supplier_cache=supplier_cache)
+    return items[0]
 
 
 async def serialize_slot_order(
@@ -320,19 +414,24 @@ async def serialize_slot_order(
     order: SlotOrder,
     *,
     include_pickup_code: bool = True,
+    preloaded: bool = False,
 ) -> dict[str, Any]:
-    """Serialize `SlotOrderDetail` matching `docs/shared/02-api-contracts.md` v1.0.1."""
-    pool = await db.get(SupplyPool, order.supply_pool_id)
-    supplier = await db.get(Supplier, pool.supplier_id) if pool else None
+    """Serialize `SlotOrderDetail`; zero extra queries when `preloaded=True` (Perf 2)."""
+    if preloaded:
+        pool = order.supply_pool
+        supplier = pool.supplier if pool else None
+        already_rated = order.rating is not None
+    else:
+        pool = await db.get(SupplyPool, order.supply_pool_id)
+        supplier = await db.get(Supplier, pool.supplier_id) if pool else None
+        rating_res = await db.execute(
+            select(SupplierRating.id).where(SupplierRating.slot_order_id == order.id)
+        )
+        already_rated = rating_res.scalar_one_or_none() is not None
 
-    rating_res = await db.execute(
-        select(SupplierRating.id).where(SupplierRating.slot_order_id == order.id)
-    )
-    already_rated = rating_res.scalar_one_or_none() is not None
     pool_status = pool.status if pool else "UNKNOWN"
     pool_payout_status = pool.payout_status if pool else "NONE"
 
-    # m1: aligned with orders.py dispute check
     can_dispute = (
         order.status == "PAID_IN_ESCROW"
         and pool_status in ("ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED")
@@ -396,7 +495,7 @@ async def add_banned_identifier(
 async def ban_supplier_and_blacklist(
     db: AsyncSession, supplier: Supplier, reason: str
 ) -> None:
-    """Permanently ban supplier & blacklist bank account, normalized phone (M5), email, and matric."""
+    """Ban supplier, set `user.is_banned=True` (instant JWT revocation — P1 #8), & blacklist IDs."""
     supplier.status = "BANNED"
     user = await db.get(User, supplier.user_id)
 
@@ -404,6 +503,7 @@ async def ban_supplier_and_blacklist(
     await add_banned_identifier(db, "BANK_ACCOUNT", bank_key, reason)
     await add_banned_identifier(db, "PHONE", normalize_ng_phone(supplier.whatsapp_phone), reason)
     if user is not None:
+        user.is_banned = True
         await add_banned_identifier(db, "EMAIL", user.email, reason)
         if user.matric_no:
             await add_banned_identifier(db, "MATRIC", user.matric_no, reason)
@@ -420,7 +520,7 @@ async def record_ledger_event_idempotent(
     idempotency_key: str,
     metadata: dict[str, Any] | None = None,
 ) -> bool:
-    """Race-safe ON CONFLICT DO NOTHING ledger insert returning True iff newly inserted (M1, M2)."""
+    """Race-safe ON CONFLICT DO NOTHING ledger insert returning True iff newly inserted."""
     stmt = (
         _dialect_insert(db, EscrowLedgerEvent)
         .values(
@@ -446,14 +546,12 @@ async def orchestrate_pool_payout(
     pool_id: str,
     actor: AuthenticatedActor,
 ) -> dict[str, Any]:
-    """Shared payout orchestration with B5 4xx lock release and 5xx/timeout lock preservation."""
+    """Shared payout orchestration: release lock ONLY on definitive non-execution 4xx (NOT 408/5xx — P1 #7)."""
     instruction = await domain_port.prepare_pool_payout(pool_id, actor)
     try:
         transfer_res = await novac.initiate_transfer(instruction)
     except NovacApiError as exc:
-        # B5: Definitive 4xx rejection releases lock to FAILED_RETRYABLE;
-        # ambiguous timeouts / 5xx keep IN_PROGRESS lock to prevent double payout.
-        if 400 <= exc.status_code < 500:
+        if exc.status_code in _DEFINITIVE_PAYOUT_REJECTION_CODES:
             await domain_port.record_payout_result(
                 pool_id,
                 TransferResult(

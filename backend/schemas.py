@@ -30,9 +30,9 @@ MAX_KOBO_AMOUNT = 10_000_000_000
 
 
 def compute_fee_kobo(slot_price_kobo: int, quantity: int = 1) -> int:
-    """Shared FE/BE fee formula: 2% of principal, minimum NGN 100 (10,000 kobo)."""
+    """Shared FE/BE exact integer fee formula (P2 #15 — zero floats): 2% of principal, min NGN 100."""
     principal = slot_price_kobo * quantity
-    return max(10_000, math.floor(principal * 0.02))
+    return max(10_000, (principal * 2) // 100)
 
 
 def mask_external_ref(ref: str) -> str:
@@ -60,12 +60,16 @@ def split_full_name(full_name: str) -> tuple[str, str]:
 
 
 def normalize_ng_phone(phone: str) -> str:
-    """Canonicalize Nigerian phone formats (+234803..., 234-803..., 0803 123 4567 -> 08031234567) (M5)."""
+    """Canonicalize Nigerian phone formats (+234/00234/234/803... -> 08031234567) (P2 #17)."""
     digits = re.sub(r"\D+", "", (phone or "").strip())
-    if digits.startswith("234") and len(digits) == 13:
-        return "0" + digits[3:]
+    if digits.startswith("00234") and len(digits) == 15:
+        return "0" + digits[5:]
     if digits.startswith("2340") and len(digits) == 14:
         return "0" + digits[4:]
+    if digits.startswith("234") and len(digits) == 13:
+        return "0" + digits[3:]
+    if len(digits) == 10 and digits[0] in {"7", "8", "9"}:
+        return "0" + digits
     return digits
 
 
@@ -107,8 +111,8 @@ class CreateSupplyPoolRequest(BaseModel):
     image_url: str = Field(default="", max_length=1000)
     pickup_location: str = Field(..., min_length=3, max_length=200)
     pickup_window: str = Field(..., min_length=3, max_length=200)
-    solo_price_kobo: int = Field(..., gt=0, le=MAX_KOBO_AMOUNT)
-    slot_price_kobo: int = Field(..., gt=0, le=MAX_KOBO_AMOUNT)
+    solo_price_kobo: int = Field(..., ge=10_100, le=MAX_KOBO_AMOUNT)
+    slot_price_kobo: int = Field(..., ge=10_000, le=MAX_KOBO_AMOUNT)  # R7: NGN 100 Novac payout floor
     min_slots: int = Field(..., ge=1, le=500)
     max_slots: int = Field(..., ge=1, le=500)
     funding_deadline_hours: int = Field(default=48, ge=1, le=336)
@@ -154,12 +158,20 @@ class RateSupplierRequest(BaseModel):
 class ApplySupplierRequest(BaseModel):
     supplier_type: Literal["STUDENT_VENDOR", "CAMPUS_VENDOR"]
     business_name: str = Field(..., min_length=3, max_length=160)
-    whatsapp_phone: str = Field(..., min_length=7, max_length=32)
+    whatsapp_phone: str = Field(..., min_length=10, max_length=32)
     campus_landmark: str = Field(..., min_length=3, max_length=200)
     matric_no: str | None = None
     bank_code: str = Field(..., min_length=2, max_length=20)
     bank_name: str = Field(..., min_length=2, max_length=120)
     account_number: str = Field(..., min_length=10, max_length=10, pattern=r"^\d{10}$")
+
+    @field_validator("whatsapp_phone")
+    @classmethod
+    def _validate_phone(cls, val: str) -> str:
+        norm = normalize_ng_phone(val)
+        if len(norm) < 10 or len(norm) > 15 or not norm.isdigit():
+            raise ValueError("Enter a valid Nigerian WhatsApp phone number (e.g. 08031234567).")
+        return norm
 
 
 class BanSupplierRequest(BaseModel):

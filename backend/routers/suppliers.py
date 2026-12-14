@@ -1,4 +1,4 @@
-"""Supplier onboarding (with live Novac Bank Verify), top suppliers, public profile & private dashboard."""
+"""Supplier onboarding (zero IDLE IN TRANSACTION across Novac I/O), O(1) top suppliers & dashboard."""
 
 from __future__ import annotations
 
@@ -13,24 +13,30 @@ from backend.deps import get_current_actor, get_db, get_novac
 from backend.errors import AppError, ok_response
 from backend.models import BannedIdentifier, SlotOrder, Supplier, SupplyPool, User
 from backend.schemas import ApplySupplierRequest, normalize_ng_phone
-from backend.services.escrow import build_supplier_summary, serialize_supply_pool
+from backend.services.escrow import (
+    build_supplier_summaries_batch,
+    build_supplier_summary,
+    serialize_supply_pools_batch,
+)
 from payments.contracts import AuthenticatedActor, NovacGatewayPort
 from payments.exceptions import NovacApiError
+from payments.rate_limit import SlidingWindowRateLimiter
 
 router = APIRouter(prefix="/api/suppliers", tags=["suppliers"])
 
 _OAU_MATRIC_RE = re.compile(r"^[A-Z]{2,4}/\d{4}/\d{3,4}$")
+_apply_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
 
 
 @router.get("/top")
 async def get_top_suppliers(db: AsyncSession = Depends(get_db)):
+    """O(1)-query batch top verified suppliers (eliminates 6*S N+1 storm on Neon!)."""
     res = await db.execute(
         select(Supplier).where(Supplier.status == "VERIFIED").order_by(Supplier.created_at.asc())
     )
-    suppliers = res.scalars().all()
-    summaries = [
-        await build_supplier_summary(db, sup, include_details=True) for sup in suppliers
-    ]
+    suppliers = list(res.scalars().all())
+    summaries_map = await build_supplier_summaries_batch(db, suppliers, include_details=True)
+    summaries = list(summaries_map.values())
     summaries.sort(
         key=lambda s: (s["avg_rating"], s["fulfillment_rate_pct"], s["total_units_sold"]),
         reverse=True,
@@ -56,7 +62,6 @@ async def get_my_supplier_dashboard(
 
     summary = await build_supplier_summary(db, supplier, include_details=True)
 
-    # Private total revenue (settled payouts) + active pending escrow
     rev_res = await db.execute(
         select(func.coalesce(func.sum(SupplyPool.payout_amount_kobo), 0)).where(
             SupplyPool.supplier_id == supplier.id,
@@ -81,11 +86,9 @@ async def get_my_supplier_dashboard(
         .where(SupplyPool.supplier_id == supplier.id)
         .order_by(SupplyPool.created_at.desc())
     )
-    supplier_cache = {supplier.id: summary}
-    owned_pools = [
-        await serialize_supply_pool(db, pool, actor, supplier_cache=supplier_cache)
-        for pool in pools_res.scalars().all()
-    ]
+    owned_pools = await serialize_supply_pools_batch(
+        db, list(pools_res.scalars().all()), actor, supplier_cache={supplier.id: summary}
+    )
 
     return ok_response(
         {
@@ -113,9 +116,16 @@ async def apply_as_supplier(
     db: AsyncSession = Depends(get_db),
     novac: NovacGatewayPort = Depends(get_novac),
 ):
-    """Onboard a Campus Vendor or OAU Student Vendor with live Novac Bank Verification + blacklist check (M5)."""
+    """Onboard Campus/Student Vendor with rate limit, blacklist check, & no open DB txn during Novac I/O (P2 #14)."""
     if actor.role == "ADMIN":
         raise AppError("FORBIDDEN", "Admin accounts cannot apply as suppliers.", status_code=403)
+
+    if not await _apply_limiter.check(f"sup_apply:{actor.user_id}"):
+        raise AppError(
+            "RATE_LIMITED",
+            "Too many supplier verification attempts. Please wait a minute.",
+            status_code=429,
+        )
 
     existing_res = await db.execute(select(Supplier).where(Supplier.user_id == actor.user_id))
     if existing_res.scalar_one_or_none() is not None:
@@ -129,11 +139,15 @@ async def apply_as_supplier(
     if user is None:
         raise AppError("UNAUTHORIZED", "User not found.", status_code=401)
 
-    # M5: Prevent STUDENT_VENDOR matric spoofing & enforce verified student identity
     user_matric = (user.matric_no or "").strip().upper() or None
     req_matric = (req.matric_no or "").strip().upper() or None
     if req.supplier_type == "STUDENT_VENDOR":
-        if user.role != "STUDENT" or not user.is_verified or not user_matric or not _OAU_MATRIC_RE.fullmatch(user_matric):
+        if (
+            user.role != "STUDENT"
+            or not user.is_verified
+            or not user_matric
+            or not _OAU_MATRIC_RE.fullmatch(user_matric)
+        ):
             raise AppError(
                 "FORBIDDEN",
                 "Student vendor applications require a verified OAU student account with a valid matric number.",
@@ -147,10 +161,11 @@ async def apply_as_supplier(
             )
 
     normalized_phone = normalize_ng_phone(req.whatsapp_phone)
-    bank_key = f"{req.bank_code.strip()}:{req.account_number.strip()}".lower()
+    bank_code = req.bank_code.strip()
+    account_number = req.account_number.strip()
+    bank_key = f"{bank_code}:{account_number}".lower()
     email_key = user.email.strip().lower()
 
-    # Check anti-alt-account blacklist (bank account, normalized phone, email, own matric)
     checks = [
         ("BANK_ACCOUNT", bank_key),
         ("PHONE", normalized_phone),
@@ -175,16 +190,17 @@ async def apply_as_supplier(
                 status_code=403,
             )
 
-    # Live bank identity verification via Goodness's NovacGatewayPort!
+    # P2 #14: Release read transaction cleanly BEFORE outbound Novac HTTP I/O (no IDLE IN TRANSACTION!)
+    user_id_str = user.id
+    await db.rollback()
+
     try:
-        verified_bank = await novac.verify_bank_account(
-            req.bank_code.strip(), req.account_number.strip(), "NGN"
-        )
+        verified_bank = await novac.verify_bank_account(bank_code, account_number, "NGN")
     except NovacApiError as exc:
         raise AppError("NOVAC_API_ERROR", exc.message, status_code=exc.status_code) from exc
 
     supplier = Supplier(
-        user_id=user.id,
+        user_id=user_id_str,
         supplier_type=req.supplier_type,
         business_name=req.business_name.strip(),
         whatsapp_phone=normalized_phone,
@@ -203,7 +219,7 @@ async def apply_as_supplier(
         await db.rollback()
         raise AppError(
             "FORBIDDEN",
-            "Your account already has a supplier profile submitted.",
+            "This user account or bank account is already linked to an active supplier profile.",
             status_code=409,
         ) from exc
     await db.refresh(supplier)

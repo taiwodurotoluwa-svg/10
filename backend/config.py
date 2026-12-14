@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_HOURS: int = 72
     APP_ENV: str = "development"
+    # Hackathon Judge Sandbox switches (HARD-BLOCKED at startup if live Novac keys are set — P0 #1 / R4!)
+    ENABLE_SANDBOX_LOGIN: bool = True
     SANDBOX_SHOW_OTP_HINT: bool = True
     FRONTEND_URL: str = "http://localhost:5173"
     BACKEND_URL: str = "http://localhost:8000"
@@ -64,6 +66,12 @@ class Settings(BaseSettings):
         if any(m in pk.lower() or m in sk.lower() for m in placeholders):
             return False
         return True
+
+    @property
+    def is_live_novac_keys(self) -> bool:
+        pk = self.NOVAC_PUBLIC_KEY.strip()
+        sk = self.NOVAC_SECRET_KEY.strip()
+        return pk.startswith("nc_livepk_") or sk.startswith("nc_livesk_")
 
 
 @lru_cache

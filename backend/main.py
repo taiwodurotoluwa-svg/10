@@ -6,10 +6,12 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from backend.config import Settings, get_settings
@@ -44,7 +46,7 @@ def _build_novac_gateway(settings: Settings) -> tuple[NovacGatewayPort, str]:
         amount_unit=settings.NOVAC_AMOUNT_UNIT,
         simulate_settlement_on_sandbox_limit=settings.NOVAC_SIMULATE_SETTLEMENT_ON_SANDBOX_LIMIT,
     )
-    mode = "test" if settings.NOVAC_SECRET_KEY.strip().startswith("nc_testsk_") else "live"
+    mode = "live" if settings.is_live_novac_keys else "test"
     return client, mode
 
 
@@ -57,7 +59,22 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or get_settings()
 
-    # m6: Production deployment safety guards
+    if novac_client is not None:
+        novac: NovacGatewayPort = novac_client
+        novac_mode = "live" if cfg.is_live_novac_keys and not cfg.USE_MOCK_NOVAC else "injected"
+    else:
+        novac, novac_mode = _build_novac_gateway(cfg)
+
+    should_seed = cfg.AUTO_SEED if auto_seed is None else auto_seed
+
+    # P0 #1 / R4: HARD KILL SWITCH — never allow sandbox shortcuts or auto-seed when ANY live Novac key is configured!
+    if cfg.is_live_novac_keys or novac_mode == "live":
+        if cfg.ENABLE_SANDBOX_LOGIN or cfg.SANDBOX_SHOW_OTP_HINT or should_seed:
+            raise RuntimeError(
+                "SECURITY ABORT: Live Novac keys (nc_livesk_/nc_livepk_) cannot be used with "
+                "ENABLE_SANDBOX_LOGIN, SANDBOX_SHOW_OTP_HINT, or AUTO_SEED enabled!"
+            )
+
     if cfg.APP_ENV.strip().lower() == "production":
         if cfg.JWT_SECRET.startswith("dev-only") or len(cfg.JWT_SECRET.strip()) < 24:
             raise RuntimeError(
@@ -74,14 +91,11 @@ def create_app(
     else:
         engine, session_factory = create_engine_and_sessionmaker(cfg.DATABASE_URL)
 
-    if novac_client is not None:
-        novac: NovacGatewayPort = novac_client
-        novac_mode = "injected"
-    else:
-        novac, novac_mode = _build_novac_gateway(cfg)
-
     domain_port = SQLAlchemyPaymentBridge(session_factory=session_factory, settings=cfg)
-    should_seed = cfg.AUTO_SEED if auto_seed is None else auto_seed
+    ai_http_client = httpx.AsyncClient(
+        timeout=httpx.Timeout(cfg.AI_SORTER_TIMEOUT_SECONDS, connect=2.0),
+        limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -90,13 +104,14 @@ def create_app(
             async with session_factory() as session:
                 await seed_database(session)
         yield
+        await ai_http_client.aclose()
         if hasattr(novac, "aclose"):
             await novac.aclose()  # type: ignore[attr-defined]
         await engine.dispose()
 
     app = FastAPI(
         title="Project 10 — OAU Bulk Buy Platform API",
-        version="1.0.1",
+        version="1.0.2",
         description=(
             "Two-sided OAU campus bulk-buying marketplace (Supply Pools + Demand Pools) "
             "with AI Auto-Sorting and Novac Payment API Escrow."
@@ -110,11 +125,13 @@ def create_app(
     app.state.novac_client = novac
     app.state.novac_mode = novac_mode
     app.state.domain_port = domain_port
+    app.state.ai_http_client = ai_http_client
 
+    # P2 #18: Auth uses Authorization: Bearer headers (no cookies), so allow_credentials=False
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,
-        allow_credentials=True,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -166,16 +183,23 @@ def create_app(
         logger.exception("Unhandled backend exception")
         return error_response("INTERNAL_ERROR", "An unexpected server error occurred.", status_code=500)
 
-    # Override settings dependency when custom settings are passed (e.g. tests)
     if settings is not None:
         app.dependency_overrides[get_settings] = lambda: cfg
 
     @app.get("/health", tags=["system"])
     async def health():
+        # P2 #18: Real DB ping so dead Postgres / exhausted pools surface immediately to Render
+        try:
+            async with session_factory() as session:
+                await session.execute(text("SELECT 1"))
+        except Exception:
+            logger.exception("Healthcheck DB ping failed")
+            return error_response("DB_UNAVAILABLE", "Database connectivity check failed.", status_code=503)
+
         return ok_response(
             {
                 "status": "healthy",
-                "schema_version": "1.0.1",
+                "schema_version": "1.0.2",
                 "novac_mode": novac_mode,
                 "db_dialect": engine.dialect.name,
             }
@@ -203,4 +227,8 @@ def create_app(
     return app
 
 
-app = create_app()
+def __getattr__(name: str) -> Any:
+    """Lazy `app` factory accessor (P2 #18: zero side effects on import, still supports `uvicorn backend.main:app`)."""
+    if name == "app":
+        return create_app()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

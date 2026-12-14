@@ -1,12 +1,4 @@
-"""Hardened 8-table ORM schema matching `docs/shared/01-architecture.md` (v1.0.1).
-
-Invariants enforced at the database layer:
-- All money columns are BIGINT integer kobo (`*_kobo`).
-- All timestamps are timezone-aware UTC (`DateTime(timezone=True)`).
-- Partial unique index on `demand_pools (normalized_item_key) WHERE status = 'OPEN'`.
-- Partial unique index on `slot_orders (supply_pool_id, pickup_code) WHERE pickup_code IS NOT NULL`.
-- `payout_reference`, `novac_reference`, `refund_reference`, and `escrow_ledger_events.idempotency_key` are UNIQUE.
-"""
+"""Hardened 8-table ORM schema (`schema_version: 1.0.2` — RESTRICT financial FKs, composite indexes, ban flags)."""
 
 from __future__ import annotations
 
@@ -50,6 +42,7 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="STUDENT")
     is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_banned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # P1 #8 / R3
     otp_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     otp_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     otp_failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -62,12 +55,23 @@ class User(Base):
 
 class Supplier(Base):
     __tablename__ = "suppliers"
+    __table_args__ = (
+        # P1 #8: Prevent pre-ban alt accounts from registering the same bank account twice
+        Index(
+            "uq_suppliers_active_bank_account",
+            "bank_code",
+            "account_number",
+            unique=True,
+            postgresql_where=text("status != 'BANNED'"),
+            sqlite_where=text("status != 'BANNED'"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+        String(64), ForeignKey("users.id", ondelete="RESTRICT"), unique=True, nullable=False
     )
-    supplier_type: Mapped[str] = mapped_column(String(32), nullable=False)  # STUDENT_VENDOR | CAMPUS_VENDOR
+    supplier_type: Mapped[str] = mapped_column(String(32), nullable=False)
     business_name: Mapped[str] = mapped_column(String(160), nullable=False)
     whatsapp_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     campus_landmark: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -96,9 +100,7 @@ class BannedIdentifier(Base):
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
-    identifier_type: Mapped[str] = mapped_column(
-        String(32), nullable=False
-    )  # BANK_ACCOUNT | PHONE | EMAIL | MATRIC
+    identifier_type: Mapped[str] = mapped_column(String(32), nullable=False)
     identifier_value: Mapped[str] = mapped_column(String(255), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -124,9 +126,7 @@ class DemandPool(Base):
     display_title: Mapped[str] = mapped_column(String(160), nullable=False)
     request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     avg_target_price_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="OPEN", index=True
-    )  # OPEN | CONVERTED_TO_SUPPLY
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="OPEN", index=True)
     converted_supply_pool_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("supply_pools.id", ondelete="SET NULL"), nullable=True
     )
@@ -141,18 +141,21 @@ class DemandPool(Base):
 
 class DemandRequest(Base):
     __tablename__ = "demand_requests"
+    __table_args__ = (
+        Index("ix_demand_req_pool_created", "demand_pool_id", "created_at"),  # P3
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
     demand_pool_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("demand_pools.id", ondelete="CASCADE"), nullable=False, index=True
     )
     student_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        String(64), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     raw_item_text: Mapped[str] = mapped_column(Text, nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     target_price_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    ai_source: Mapped[str] = mapped_column(String(16), nullable=False, default="FALLBACK")  # GEMINI | FALLBACK
+    ai_source: Mapped[str] = mapped_column(String(16), nullable=False, default="FALLBACK")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
@@ -175,11 +178,20 @@ class SupplyPool(Base):
             "paid_slots >= 0 AND paid_slots <= max_slots",
             name="ck_supply_pool_paid_bounds",
         ),
+        CheckConstraint(
+            "confirmed_slots >= 0 AND confirmed_slots <= paid_slots",
+            name="ck_supply_pool_confirmed_bounds",
+        ),
+        CheckConstraint(
+            "disputed_slots >= 0 AND disputed_slots <= paid_slots",
+            name="ck_supply_pool_disputed_bounds",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    # P0 #5: RESTRICT prevents accidental cascade deletion of pools & accounting history
     supplier_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("suppliers.id", ondelete="CASCADE"), nullable=False, index=True
+        String(64), ForeignKey("suppliers.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -197,10 +209,9 @@ class SupplyPool(Base):
     disputed_slots: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="FUNDING", index=True
-    )  # FUNDING | ESCROWED_LOCKED | READY_FOR_PICKUP | SETTLED | DISPUTED | EXPIRED_REFUNDED | DEFAULTED_REFUNDED
-    payout_status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="NONE"
-    )  # NONE | IN_PROGRESS | SUCCEEDED | FAILED_RETRYABLE
+    )
+    # NONE | IN_PROGRESS | SUCCEEDED | FAILED_RETRYABLE | REFUND_IN_PROGRESS
+    payout_status: Mapped[str] = mapped_column(String(32), nullable=False, default="NONE")
     payout_reference: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     payout_amount_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     failed_pickup_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -219,6 +230,11 @@ class SupplyPool(Base):
 class SlotOrder(Base):
     __tablename__ = "slot_orders"
     __table_args__ = (
+        CheckConstraint("quantity >= 1", name="ck_slot_order_qty_pos"),
+        CheckConstraint(
+            "total_paid_kobo = unit_price_kobo * quantity + fee_kobo",
+            name="ck_slot_order_total_exact",
+        ),
         Index(
             "uq_slot_orders_pool_pickup_code",
             "supply_pool_id",
@@ -227,14 +243,17 @@ class SlotOrder(Base):
             postgresql_where=text("pickup_code IS NOT NULL"),
             sqlite_where=text("pickup_code IS NOT NULL"),
         ),
+        Index("ix_slot_orders_pool_status", "supply_pool_id", "status"),  # P3
+        Index("ix_slot_orders_pool_student", "supply_pool_id", "student_id"),  # P3
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    # P0 #5: RESTRICT protects immutable financial payment records from accidental cascade deletion!
     supply_pool_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("supply_pools.id", ondelete="CASCADE"), nullable=False, index=True
+        String(64), ForeignKey("supply_pools.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     student_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        String(64), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     unit_price_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -244,7 +263,7 @@ class SlotOrder(Base):
     novac_transaction_id: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="PENDING_PAYMENT", index=True
-    )  # PENDING_PAYMENT | PAID_IN_ESCROW | CONFIRMED_RECEIVED | DISPUTED | OVERBOOKED_REFUND_PENDING | REFUND_PENDING | REFUNDED | EXPIRED_UNPAID
+    )
     pickup_code: Mapped[str | None] = mapped_column(String(24), nullable=True)
     refund_reference: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     dispute_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -271,16 +290,16 @@ class SupplierRating(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
     supply_pool_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("supply_pools.id", ondelete="CASCADE"), nullable=False, index=True
+        String(64), ForeignKey("supply_pools.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     slot_order_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("slot_orders.id", ondelete="CASCADE"), unique=True, nullable=False
+        String(64), ForeignKey("slot_orders.id", ondelete="RESTRICT"), unique=True, nullable=False
     )
     supplier_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("suppliers.id", ondelete="CASCADE"), nullable=False, index=True
+        String(64), ForeignKey("suppliers.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     student_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        String(64), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     stars: Mapped[int] = mapped_column(Integer, nullable=False)
     comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -295,10 +314,14 @@ class SupplierRating(Base):
 
 class EscrowLedgerEvent(Base):
     __tablename__ = "escrow_ledger_events"
+    __table_args__ = (
+        Index("ix_ledger_pool_created", "supply_pool_id", "created_at"),  # P3
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    # P0 #5: RESTRICT protects immutable ledger audit events!
     supply_pool_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("supply_pools.id", ondelete="CASCADE"), nullable=False, index=True
+        String(64), ForeignKey("supply_pools.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     slot_order_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("slot_orders.id", ondelete="SET NULL"), nullable=True

@@ -1,11 +1,12 @@
-"""Async SQLAlchemy database setup with hardened Neon/Supabase `asyncpg` URL sanitization (F7, M10)."""
+"""Async SQLAlchemy database setup hardened for Neon `-pooler` & Supabase PgBouncer (P0 #4, P1, P2, P2 #16)."""
 
 from __future__ import annotations
 
+import ssl as ssl_module
 from typing import Any, AsyncIterator
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -19,7 +20,7 @@ class Base(DeclarativeBase):
     pass
 
 
-# libpq / Supabase / Neon query parameters unsupported by asyncpg.connect(**kwargs) (M10)
+# libpq / Supabase / Neon query parameters unsupported by asyncpg.connect(**kwargs)
 _UNSUPPORTED_ASYNCPG_PARAMS = frozenset(
     {
         "channel_binding",
@@ -38,14 +39,7 @@ _UNSUPPORTED_ASYNCPG_PARAMS = frozenset(
 
 
 def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
-    """Convert any Postgres URL to asyncpg-safe form and extract SSL / PgBouncer connect_args.
-
-    Fixes F7 + M10:
-    - Rewrites `postgres://` / `postgresql://` / `postgresql+psycopg2://` -> `postgresql+asyncpg://`.
-    - Strips unsupported libpq/pooler params (`sslmode`, `channel_binding`, `pgbouncer`, `sslrootcert`, etc.).
-    - Configures `connect_args["ssl"] = "require"` for remote hosts.
-    - Disables prepared statement cache (`statement_cache_size=0`) when PgBouncer or port 6543 is used.
-    """
+    """Convert any Postgres URL to asyncpg-safe form and configure SSL / PgBouncer / Neon `-pooler`."""
     url = (raw_url or "").strip()
     if not url:
         url = "sqlite+aiosqlite:///./oau_bulkbuy_dev.db"
@@ -64,11 +58,13 @@ def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
 
     parsed = urlparse(url)
     query_pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    hostname = (parsed.hostname or "").lower()
 
     connect_args: dict[str, Any] = {}
     filtered_query: list[tuple[str, str]] = []
     explicit_ssl_disable = False
-    uses_pgbouncer = parsed.port == 6543
+    # P1: Neon pooled endpoints use `-pooler.` on port 5432 without `?pgbouncer=true`!
+    uses_pgbouncer = parsed.port == 6543 or "-pooler." in hostname
 
     for key, val in query_pairs:
         low_key = key.lower()
@@ -76,6 +72,11 @@ def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
         if low_key in {"sslmode", "ssl"}:
             if low_val in {"disable", "false", "0"}:
                 explicit_ssl_disable = True
+            elif low_val in {"verify-full", "verify-ca"}:
+                # P0 #4: Preserve full certificate/hostname verification instead of downgrading
+                ctx = ssl_module.create_default_context()
+                ctx.check_hostname = low_val == "verify-full"
+                connect_args["ssl"] = ctx
             else:
                 connect_args["ssl"] = "require"
         elif low_key == "pgbouncer":
@@ -86,12 +87,17 @@ def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
         else:
             filtered_query.append((key, val))
 
-    hostname = (parsed.hostname or "").lower()
     if not explicit_ssl_disable and hostname not in {"localhost", "127.0.0.1", "::1", ""}:
         connect_args.setdefault("ssl", "require")
 
+    # P0 #4 + P1: Disable BOTH asyncpg AND SQLAlchemy asyncpg-adapter prepared statement caches!
     if uses_pgbouncer:
         connect_args["statement_cache_size"] = 0
+        connect_args["prepared_statement_cache_size"] = 0
+
+    # P1: Bound socket connect & query execution timeouts so dead Neon sockets never hang Render
+    connect_args.setdefault("timeout", 15)
+    connect_args.setdefault("command_timeout", 30)
 
     clean_url = urlunparse(
         (
@@ -117,7 +123,7 @@ def create_engine_and_sessionmaker(
     }
     if not clean_url.startswith("sqlite"):
         engine_kwargs["pool_pre_ping"] = True
-        engine_kwargs["pool_recycle"] = 300  # M10: Neon serverless scale-to-zero resilience
+        engine_kwargs["pool_recycle"] = 300
         engine_kwargs["pool_size"] = 5
         engine_kwargs["max_overflow"] = 10
 
@@ -140,11 +146,27 @@ def create_engine_and_sessionmaker(
 
 
 async def init_db(engine: AsyncEngine) -> None:
-    """Create all tables & partial unique indexes idempotently."""
-    import backend.models  # noqa: F401 — ensure ORM metadata is registered
+    """Create tables & indexes serialized via Postgres advisory lock (P2 #16) + safe column upgrades (P2)."""
+    import backend.models  # noqa: F401
 
     async with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            await conn.execute(text("SELECT pg_advisory_xact_lock(902104209)"))
         await conn.run_sync(Base.metadata.create_all)
+        if conn.dialect.name == "postgresql":
+            # P2: Safe idempotent column additions for pre-existing v1 Neon databases
+            await conn.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                    "otp_failed_attempts INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+            await conn.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                    "is_banned BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
 
 
 async def session_dependency(

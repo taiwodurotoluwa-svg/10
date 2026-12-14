@@ -245,6 +245,7 @@ class SortResult:
     normalized_item_key: str
     display_title: str
     ai_source: Literal["GEMINI", "FALLBACK"]
+    matched_catalog: bool = False
 
 
 def _slugify_key(text: str) -> str:
@@ -266,6 +267,7 @@ def deterministic_sort(raw_text: str) -> SortResult:
                 normalized_item_key=item_key,
                 display_title=display_title,
                 ai_source="FALLBACK",
+                matched_catalog=True,
             )
 
     cat = "Essentials"
@@ -284,7 +286,9 @@ def deterministic_sort(raw_text: str) -> SortResult:
     )
 
 
-async def _call_gemini(raw_text: str, settings: Settings) -> SortResult | None:
+async def _call_gemini(
+    raw_text: str, settings: Settings, http_client: httpx.AsyncClient | None = None
+) -> SortResult | None:
     api_key = (settings.GEMINI_API_KEY or "").strip()
     if not api_key or "replace" in api_key.lower():
         return None
@@ -299,7 +303,6 @@ async def _call_gemini(raw_text: str, settings: Settings) -> SortResult | None:
         f"Item text: {raw_text!r}\n"
         'Return ONLY JSON: {"category": "...", "normalized_item_key": "...", "display_title": "..."}'
     )
-    # m6: Pass Gemini API key via x-goog-api-key header instead of URL query string
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{settings.GEMINI_MODEL}:generateContent"
@@ -311,15 +314,19 @@ async def _call_gemini(raw_text: str, settings: Settings) -> SortResult | None:
             "responseMimeType": "application/json",
         },
     }
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
 
-    async with httpx.AsyncClient(timeout=settings.AI_SORTER_TIMEOUT_SECONDS) as client:
-        resp = await client.post(
-            url,
-            headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-            json=payload,
+    if http_client is not None:
+        resp = await http_client.post(
+            url, headers=headers, json=payload, timeout=settings.AI_SORTER_TIMEOUT_SECONDS
         )
         resp.raise_for_status()
         body = resp.json()
+    else:
+        async with httpx.AsyncClient(timeout=settings.AI_SORTER_TIMEOUT_SECONDS) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            body = resp.json()
 
     candidates = body.get("candidates") or []
     if not candidates:
@@ -344,18 +351,26 @@ async def _call_gemini(raw_text: str, settings: Settings) -> SortResult | None:
         normalized_item_key=key[:80],
         display_title=display_title,
         ai_source="GEMINI",
+        matched_catalog=False,
     )
 
 
-async def sort_campus_item(raw_text: str, settings: Settings) -> SortResult:
-    """Sort an uploaded product/request via Gemini Flash (2.5s cap) with deterministic fallback."""
+async def sort_campus_item(
+    raw_text: str,
+    settings: Settings,
+    *,
+    http_client: httpx.AsyncClient | None = None,
+) -> SortResult:
+    """Fast-path known OAU staples deterministically (P3 #5); call Gemini Flash (2.5s cap) for novel items."""
     fallback = deterministic_sort(raw_text)
+    if fallback.matched_catalog:
+        return fallback
     if not (settings.GEMINI_API_KEY or "").strip() or "replace" in settings.GEMINI_API_KEY.lower():
         return fallback
 
     try:
         gemini_result = await asyncio.wait_for(
-            _call_gemini(raw_text, settings),
+            _call_gemini(raw_text, settings, http_client=http_client),
             timeout=settings.AI_SORTER_TIMEOUT_SECONDS,
         )
         if gemini_result is not None:

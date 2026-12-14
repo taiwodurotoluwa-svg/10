@@ -10,7 +10,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 
 from backend.config import Settings, get_settings
 from backend.errors import AppError
@@ -86,12 +86,21 @@ async def _resolve_actor_from_token(
     if not user_id:
         raise AppError("UNAUTHORIZED", "Token missing subject claim.", status_code=401)
 
+    # Perf 1: joinedload(User.supplier) cuts auth DB round-trips from 2 -> 1 on EVERY authenticated route!
     res = await db.execute(
-        select(User).options(selectinload(User.supplier)).where(User.id == user_id)
+        select(User).options(joinedload(User.supplier)).where(User.id == user_id)
     )
     user = res.scalar_one_or_none()
     if user is None:
         raise AppError("UNAUTHORIZED", "Account no longer exists.", status_code=401)
+
+    # P1 #8 / R3: Immediately revoke banned users & banned STUDENT_VENDOR JWTs (zero extra queries!)
+    if user.is_banned or (user.supplier is not None and user.supplier.status == "BANNED"):
+        raise AppError(
+            "IDENTIFIER_BANNED",
+            "This account has been permanently banned from the platform.",
+            status_code=403,
+        )
 
     return user_to_actor(user)
 

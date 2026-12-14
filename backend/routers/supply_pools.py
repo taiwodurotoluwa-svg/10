@@ -1,10 +1,10 @@
-"""Supply Pools Showcase, Publishing (AI-Sorted), Mark Ready & 6-Char Pickup Confirmation."""
+"""Supply Pools Showcase — O(1) Batch Serialization, Atomic Transitions (R2, P1 #6/#11) & Safe Search."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,10 +19,19 @@ from backend.schemas import (
     CreateSupplyPoolRequest,
 )
 from backend.services.ai_sorter import sort_campus_item
-from backend.services.escrow import is_payout_threshold_met, serialize_supply_pool
+from backend.services.escrow import (
+    is_payout_threshold_met,
+    serialize_supply_pool,
+    serialize_supply_pools_batch,
+)
 from payments.contracts import AuthenticatedActor
 
 router = APIRouter(prefix="/api/supply-pools", tags=["supply-pools"])
+
+
+def _escape_like(term: str) -> str:
+    """P3 #7: Escape SQL LIKE wildcards (`\\`, `%`, `_`)."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 @router.get("")
@@ -30,10 +39,12 @@ async def list_supply_pools(
     category: str | None = Query(default=None),
     search: str | None = Query(default=None),
     status: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     actor: AuthenticatedActor | None = Depends(get_optional_actor),
     db: AsyncSession = Depends(get_db),
 ):
-    # Compute category counts across visible pools
+    """Perf 3: Constant O(1) queries via `serialize_supply_pools_batch` + pagination."""
     counts_res = await db.execute(
         select(SupplyPool.category, func.count(SupplyPool.id)).group_by(SupplyPool.category)
     )
@@ -47,19 +58,16 @@ async def list_supply_pools(
     if status and status.upper() != "ALL":
         stmt = stmt.where(SupplyPool.status == status.upper())
     if search and search.strip():
-        q = f"%{search.strip().lower()}%"
+        escaped = f"%{_escape_like(search.strip().lower())}%"
         stmt = stmt.where(
-            func.lower(SupplyPool.title).like(q) | func.lower(SupplyPool.description).like(q)
+            func.lower(SupplyPool.title).like(escaped, escape="\\")
+            | func.lower(SupplyPool.description).like(escaped, escape="\\")
         )
-    stmt = stmt.order_by(SupplyPool.created_at.desc())
+    stmt = stmt.order_by(SupplyPool.created_at.desc()).offset(offset).limit(limit)
 
     res = await db.execute(stmt)
-    pools = res.scalars().all()
-    supplier_cache: dict[str, dict] = {}
-    items = [
-        await serialize_supply_pool(db, pool, actor, supplier_cache=supplier_cache)
-        for pool in pools
-    ]
+    pools = list(res.scalars().all())
+    items = await serialize_supply_pools_batch(db, pools, actor)
     return ok_response({"items": items, "category_counts": category_counts})
 
 
@@ -69,28 +77,10 @@ async def get_supply_pool(
     actor: AuthenticatedActor | None = Depends(get_optional_actor),
     db: AsyncSession = Depends(get_db),
 ):
+    """P3 #6: Strictly read-only HTTP GET (expiry runs via POST /api/admin/pools/{id}/process-expiry)."""
     pool = await db.get(SupplyPool, pool_id)
     if pool is None:
         raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
-
-    # M9: Atomic conditional lazy expiry (cannot overwrite concurrent payment!)
-    now = datetime.now(timezone.utc)
-    deadline = pool.funding_deadline
-    if deadline.tzinfo is None:
-        deadline = deadline.replace(tzinfo=timezone.utc)
-    if pool.status == "FUNDING" and deadline <= now and pool.paid_slots == 0:
-        upd = await db.execute(
-            update(SupplyPool)
-            .where(
-                SupplyPool.id == pool.id,
-                SupplyPool.status == "FUNDING",
-                SupplyPool.paid_slots == 0,
-            )
-            .values(status="EXPIRED_REFUNDED")
-        )
-        if int(upd.rowcount or 0) == 1:
-            await db.commit()
-            await db.refresh(pool)
 
     payload = await serialize_supply_pool(db, pool, actor)
     return ok_response(payload)
@@ -99,6 +89,7 @@ async def get_supply_pool(
 @router.post("")
 async def create_supply_pool(
     req: CreateSupplyPoolRequest,
+    request: Request,
     actor: AuthenticatedActor = Depends(require_verified_supplier),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -117,19 +108,26 @@ async def create_supply_pool(
         )
 
     assert actor.supplier_id is not None
-    sorted_item = await sort_campus_item(f"{req.title} {req.description}", settings)
+    ai_http_client = getattr(request.app.state, "ai_http_client", None)
+    sorted_item = await sort_campus_item(
+        f"{req.title} {req.description}", settings, http_client=ai_http_client
+    )
     image_url = req.image_url.strip() or DEFAULT_CATEGORY_IMAGES.get(
         sorted_item.category, DEFAULT_CATEGORY_IMAGES["Essentials"]
     )
 
-    # If claiming an open Demand Pool, adopt its normalized_item_key so matching stays 100% aligned
-    demand_pool: DemandPool | None = None
     item_key = sorted_item.normalized_item_key
     category = sorted_item.category
     if req.demand_pool_id:
         demand_pool = await db.get(DemandPool, req.demand_pool_id)
         if demand_pool is None:
             raise AppError("NOT_FOUND", "Demand pool not found.", status_code=404)
+        if demand_pool.status != "OPEN":
+            raise AppError(
+                "POOL_NOT_JOINABLE",
+                "This demand pool has already been claimed by another supplier.",
+                status_code=409,
+            )
         item_key = demand_pool.normalized_item_key
         category = demand_pool.category
 
@@ -156,9 +154,20 @@ async def create_supply_pool(
     db.add(pool)
     await db.flush()
 
-    if demand_pool is not None and demand_pool.status == "OPEN":
-        demand_pool.status = "CONVERTED_TO_SUPPLY"
-        demand_pool.converted_supply_pool_id = pool.id
+    # P1 #11: Atomic conditional claim so two suppliers cannot race-claim the same DemandPool!
+    if req.demand_pool_id:
+        claim_res = await db.execute(
+            update(DemandPool)
+            .where(DemandPool.id == req.demand_pool_id, DemandPool.status == "OPEN")
+            .values(status="CONVERTED_TO_SUPPLY", converted_supply_pool_id=pool.id)
+        )
+        if int(claim_res.rowcount or 0) == 0:
+            await db.rollback()
+            raise AppError(
+                "POOL_NOT_JOINABLE",
+                "This demand pool was just claimed by another supplier.",
+                status_code=409,
+            )
 
     await db.commit()
     await db.refresh(pool)
@@ -174,19 +183,29 @@ async def mark_pool_ready_for_pickup(
     actor: AuthenticatedActor = Depends(require_verified_supplier),
     db: AsyncSession = Depends(get_db),
 ):
+    """P1 #6 / R2: Atomic conditional UPDATE so mark-ready can NEVER overwrite a concurrent DISPUTED freeze!"""
     pool = await db.get(SupplyPool, pool_id)
     if pool is None:
         raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
     if pool.supplier_id != actor.supplier_id:
         raise AppError("FORBIDDEN", "You do not own this supply pool.", status_code=403)
-    if pool.status != "ESCROWED_LOCKED":
+
+    upd = await db.execute(
+        update(SupplyPool)
+        .where(
+            SupplyPool.id == pool.id,
+            SupplyPool.status == "ESCROWED_LOCKED",
+            SupplyPool.disputed_slots == 0,
+        )
+        .values(status="READY_FOR_PICKUP")
+    )
+    if int(upd.rowcount or 0) == 0:
         raise AppError(
             "POOL_NOT_JOINABLE",
-            f"Pool must be in ESCROWED_LOCKED status to mark ready (currently {pool.status}).",
+            "Pool must be in ESCROWED_LOCKED status with zero disputes to mark ready.",
             status_code=409,
         )
 
-    pool.status = "READY_FOR_PICKUP"
     await db.commit()
     await db.refresh(pool)
     return ok_response(await serialize_supply_pool(db, pool, actor))
@@ -199,7 +218,7 @@ async def confirm_buyer_pickup(
     actor: AuthenticatedActor = Depends(require_verified_supplier),
     db: AsyncSession = Depends(get_db),
 ):
-    """Verify buyer's 6-char pickup code; locks pool code entry after 10 wrong attempts (F5)."""
+    """R2 + P1 #11 + F5: Atomic pickup-code confirmation with race-safe 10-attempt lockout."""
     pool = await db.get(SupplyPool, pool_id)
     if pool is None:
         raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
@@ -229,15 +248,14 @@ async def confirm_buyer_pickup(
     order = ord_res.scalar_one_or_none()
 
     if order is None:
-        # F5: increment failed attempts on `supply_pools` (impossible to increment on missing order!)
-        await db.execute(
+        upd_fail = await db.execute(
             update(SupplyPool)
-            .where(SupplyPool.id == pool.id)
+            .where(SupplyPool.id == pool.id, SupplyPool.failed_pickup_attempts < 10)
             .values(failed_pickup_attempts=SupplyPool.failed_pickup_attempts + 1)
         )
         await db.commit()
         await db.refresh(pool)
-        if pool.failed_pickup_attempts >= 10:
+        if int(upd_fail.rowcount or 0) == 0 or pool.failed_pickup_attempts >= 10:
             raise AppError(
                 "PICKUP_CODE_LOCKED",
                 "Too many wrong pickup codes entered for this pool. Contact Admin to unlock.",
@@ -258,12 +276,25 @@ async def confirm_buyer_pickup(
     if int(upd_ord.rowcount or 0) == 0:
         raise AppError("INVALID_PICKUP_CODE", "Pickup code has already been confirmed.", status_code=409)
 
-    # F14: increment confirmed_slots by order.quantity (not +1!)
-    await db.execute(
+    # R2: Require READY_FOR_PICKUP & failed_pickup_attempts < 10 atomically on pool increment
+    upd_pool = await db.execute(
         update(SupplyPool)
-        .where(SupplyPool.id == pool.id)
+        .where(
+            SupplyPool.id == pool.id,
+            SupplyPool.status == "READY_FOR_PICKUP",
+            SupplyPool.failed_pickup_attempts < 10,
+            (SupplyPool.confirmed_slots + order.quantity) <= SupplyPool.paid_slots,
+        )
         .values(confirmed_slots=SupplyPool.confirmed_slots + order.quantity)
     )
+    if int(upd_pool.rowcount or 0) == 0:
+        await db.rollback()
+        raise AppError(
+            "POOL_NOT_JOINABLE",
+            "Pool state changed concurrently during pickup confirmation.",
+            status_code=409,
+        )
+
     await db.commit()
     await db.refresh(pool)
 

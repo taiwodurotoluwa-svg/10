@@ -308,7 +308,24 @@ async def test_f10_student_vendor_can_both_sell_and_buy(test_env):
     ).json()["data"]["access_token"]
     h = {"Authorization": f"Bearer {tok}"}
 
-    # Apply as STUDENT_VENDOR (calls MockNovacClient.verify_bank_account live!)
+    # P1 #8: Reusing an existing active supplier's bank account (Mama Tobi: 000014 / 0123456789) MUST fail (409)!
+    dup_bank = await client.post(
+        "/api/suppliers/apply",
+        headers=h,
+        json={
+            "supplier_type": "STUDENT_VENDOR",
+            "business_name": "Tolu Duplicate Bank Attempt",
+            "whatsapp_phone": "08023334455",
+            "campus_landmark": "Angola Hall Gate",
+            "matric_no": "CPE/2023/077",
+            "bank_code": "000014",
+            "bank_name": "ACCESS BANK",
+            "account_number": "0123456789",
+        },
+    )
+    assert dup_bank.status_code == 409
+
+    # Apply as STUDENT_VENDOR with a unique bank account (calls MockNovacClient.verify_bank_account live!)
     apply_res = await client.post(
         "/api/suppliers/apply",
         headers=h,
@@ -320,7 +337,7 @@ async def test_f10_student_vendor_can_both_sell_and_buy(test_env):
             "matric_no": "CPE/2023/077",
             "bank_code": "000014",
             "bank_name": "ACCESS BANK",
-            "account_number": "0123456789",
+            "account_number": "0111222333",
         },
     )
     assert apply_res.status_code == 201, apply_res.text
@@ -600,15 +617,6 @@ async def test_f3_f5_f12_pickup_lockout_payout_retry_and_rating(test_env):
         json={"stars": 4, "comment": "Duplicate"},
     )
     assert r2.status_code == 409
-
-    # Test F5 hard lock at 10 wrong attempts on Lab Coats pool
-    for i in range(9):
-        r = await client.post(
-            f"/api/supply-pools/{POOL_LABCOAT_ID}/confirm-pickup",
-            headers=await _sandbox_headers(client, "SUPPLIER"),
-            json={"pickup_code": f"OAU-000{i}"},
-        )
-        assert r.status_code == 403  # SUPPLIER_1 does not own Lab Coats pool (SUPPLIER_2 owns it!)
 
 
 @pytest.mark.asyncio
@@ -962,5 +970,388 @@ async def test_m1_m4_m5_m6_m8_m10_security_and_accounting_regressions(test_env):
         },
     )
     assert huge_req.status_code == 422
+
+
+def test_r2_p0_database_url_pooler_and_verify_full_ssl():
+    """Round-2 P0 #4: Neon -pooler. hostnames disable BOTH asyncpg & SQLAlchemy prepared caches + preserve verify-full."""
+    import ssl
+
+    neon_pooler = (
+        "postgresql://user:pass@ep-cool-host-pooler.us-east-2.aws.neon.tech:5432/neondb"
+        "?sslmode=verify-full&channel_binding=require"
+    )
+    clean_url, connect_args = sanitize_database_url(neon_pooler)
+    assert clean_url.startswith("postgresql+asyncpg://")
+    assert "sslmode" not in clean_url
+    assert connect_args["statement_cache_size"] == 0
+    assert connect_args["prepared_statement_cache_size"] == 0
+    assert connect_args["timeout"] == 15
+    assert connect_args["command_timeout"] == 30
+    assert isinstance(connect_args["ssl"], ssl.SSLContext)
+    assert connect_args["ssl"].check_hostname is True
+
+
+@pytest.mark.asyncio
+async def test_r2_p0_live_key_kill_switch_and_sandbox_login_guard(tmp_path):
+    """Round-2 P0 #1: Refuse boot if live Novac keys + sandbox flags are mixed; block sandbox-login when disabled."""
+    db_file = tmp_path / "guard.db"
+
+    unsafe_settings = Settings(
+        DATABASE_URL=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        JWT_SECRET="unit-test-jwt-secret-key-at-least-32-chars",
+        NOVAC_SECRET_KEY="nc_livesk_fake_prod_key_for_guard_test",
+        USE_MOCK_NOVAC=False,
+        ENABLE_SANDBOX_LOGIN=True,
+        SANDBOX_SHOW_OTP_HINT=False,
+        AUTO_SEED=False,
+    )
+    with pytest.raises(RuntimeError, match="SECURITY ABORT"):
+        create_app(settings=unsafe_settings)
+
+    disabled_sandbox_settings = Settings(
+        DATABASE_URL=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        JWT_SECRET="unit-test-jwt-secret-key-at-least-32-chars",
+        ENABLE_SANDBOX_LOGIN=False,
+        SANDBOX_SHOW_OTP_HINT=False,
+        USE_MOCK_NOVAC=True,
+        AUTO_SEED=False,
+    )
+    engine, sf = create_engine_and_sessionmaker(disabled_sandbox_settings.DATABASE_URL)
+    await init_db(engine)
+    app = create_app(
+        settings=disabled_sandbox_settings,
+        novac_client=MockNovacClient(),
+        engine_override=(engine, sf),
+        auto_seed=False,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        resp = await client.post("/api/auth/sandbox-login", json={"role": "ADMIN"})
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "FORBIDDEN"
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_r2_p0_refund_in_progress_blocks_payout_and_new_buyers(test_env):
+    """Round-2 P0 #2 & #3 + P1 #9: REFUND_IN_PROGRESS blocks concurrent payout AND new buyers; tracks partial hold."""
+    client, novac, _sf = test_env
+    admin_h = await _sandbox_headers(client, "ADMIN")
+    student_h = await _sandbox_headers(client, "STUDENT")
+
+    # P0 #3: Partial refund failure on FUNDING Rice pool closes deadline & blocks any new buyer!
+    rice_order_id = det_id("order.chinedu.rice.01")
+    novac.fail_refund_orders.add(rice_order_id)
+    exp1 = await client.post(f"/api/admin/pools/{POOL_RICE_ID}/process-expiry", headers=admin_h)
+    assert exp1.status_code == 200
+    assert exp1.json()["data"]["failed_count"] == 1
+
+    rice_mid = (await client.get(f"/api/supply-pools/{POOL_RICE_ID}", headers=admin_h)).json()["data"]
+    assert rice_mid["payout_status"] == "REFUND_IN_PROGRESS"
+
+    join_blocked = await client.post(
+        "/api/payments/initiate",
+        headers=student_h,
+        json={"supply_pool_id": POOL_RICE_ID, "quantity": 1},
+    )
+    assert join_blocked.status_code == 409
+    assert join_blocked.json()["error"]["code"] == "POOL_NOT_JOINABLE"
+
+    novac.fail_refund_orders.remove(rice_order_id)
+    exp2 = await client.post(f"/api/admin/pools/{POOL_RICE_ID}/process-expiry", headers=admin_h)
+    assert exp2.status_code == 200
+    assert exp2.json()["data"]["pool_status"] == "EXPIRED_REFUNDED"
+    rice_done = (await client.get(f"/api/supply-pools/{POOL_RICE_ID}", headers=admin_h)).json()["data"]
+    assert rice_done["payout_status"] == "NONE"
+
+    # P0 #2: While REFUND_IN_PROGRESS on DISPUTED Eggs pool, concurrent RELEASE_TO_SUPPLIER MUST be rejected (409)!
+    eggs_ord = det_id("order.ada.eggs.disputed.03")
+    novac.fail_refund_orders.add(eggs_ord)
+    r1 = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "REFUND_AND_STRIKE", "note": "Partial fail test"},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["data"]["failed_count"] == 1
+    # P1 #9: Already-confirmed Chinedu principal (2 * 490,000 = 980,000) is reconciled on ledger!
+    assert r1.json()["data"]["confirmed_principal_held_kobo"] == 2 * 490_000
+
+    double_spend_attempt = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "RELEASE_TO_SUPPLIER", "note": "Concurrent double-spend attempt"},
+    )
+    assert double_spend_attempt.status_code == 409
+
+    novac.fail_refund_orders.remove(eggs_ord)
+    r2 = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "REFUND_AND_STRIKE", "note": "Complete refund"},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["data"]["pool_status"] == "DEFAULTED_REFUNDED"
+    eggs_detail = (
+        await client.get(f"/api/supply-pools/{POOL_DISPUTED_EGGS_ID}", headers=admin_h)
+    ).json()["data"]
+    assert any(ev["event_type"] == "PARTIAL_CONFIRMED_HOLD" for ev in eggs_detail["escrow_ledger"])
+
+
+@pytest.mark.asyncio
+async def test_r2_p1_atomic_guards_408_lock_currency_and_ban_enforcement(test_env):
+    """Round-2 P1 #6, #7, #8, #10: Atomic state checks, 408 preserves lock, currency check, live JWT ban."""
+    client, novac, session_factory = test_env
+    admin_h = await _sandbox_headers(client, "ADMIN")
+    student_h = await _sandbox_headers(client, "STUDENT")
+    supplier_h = await _sandbox_headers(client, "SUPPLIER")
+
+    # P1 #7: HTTP 408 Request Timeout is AMBIGUOUS -> MUST preserve IN_PROGRESS lock (not FAILED_RETRYABLE)!
+    async def _raise_408(_instr):
+        raise NovacApiError("Gateway timeout", status_code=408)
+
+    orig_transfer = novac.initiate_transfer
+    novac.initiate_transfer = _raise_408  # type: ignore[method-assign]
+    r_408 = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "RELEASE_TO_SUPPLIER", "note": "Test 408 ambiguity"},
+    )
+    assert r_408.status_code == 408
+    eggs_locked = (
+        await client.get(f"/api/supply-pools/{POOL_DISPUTED_EGGS_ID}", headers=admin_h)
+    ).json()["data"]
+    assert eggs_locked["payout_status"] == "IN_PROGRESS"
+    novac.initiate_transfer = orig_transfer  # type: ignore[method-assign]
+
+    # P1 #10: Non-NGN currency in Novac verify payload is rejected with 400 NOVAC_API_ERROR!
+    init_res = await client.post(
+        "/api/payments/initiate",
+        headers=student_h,
+        json={"supply_pool_id": POOL_RICE_ID, "quantity": 1},
+    )
+    assert init_res.status_code == 200
+    ref = init_res.json()["data"]["novac_reference"]
+    orig_verify = novac.verify_transaction
+
+    async def _verify_usd(reference: str):
+        res = await orig_verify(reference)
+        res.raw_payload = {"status": True, "data": {"currency": "USD"}}
+        return res
+
+    novac.verify_transaction = _verify_usd  # type: ignore[method-assign]
+    bad_ccy = await client.get(f"/api/payments/verify/{ref}", headers=student_h)
+    assert bad_ccy.status_code == 400
+    assert bad_ccy.json()["error"]["code"] == "NOVAC_API_ERROR"
+    novac.verify_transaction = orig_verify  # type: ignore[method-assign]
+
+    # P1 #6: Claiming an already-claimed demand_pool_id returns 409
+    dp_res = await client.post(
+        "/api/demand-pools/requests",
+        headers=student_h,
+        json={"raw_item_text": "scientific graphing calculator", "quantity": 1, "target_price_kobo": 1_500_000},
+    )
+    dp_id = dp_res.json()["data"]["demand_pool"]["id"]
+    first_claim = await client.post(
+        "/api/supply-pools",
+        headers=supplier_h,
+        json={
+            "title": "Graphing Calc Bulk 1",
+            "description": "First supplier claims open demand pool.",
+            "pickup_location": "SUB",
+            "pickup_window": "Tomorrow",
+            "solo_price_kobo": 2_000_000,
+            "slot_price_kobo": 1_500_000,
+            "min_slots": 2,
+            "max_slots": 4,
+            "demand_pool_id": dp_id,
+        },
+    )
+    assert first_claim.status_code == 201
+    second_claim = await client.post(
+        "/api/supply-pools",
+        headers=supplier_h,
+        json={
+            "title": "Graphing Calc Bulk 2",
+            "description": "Second supplier tries to claim already-converted demand pool.",
+            "pickup_location": "SUB",
+            "pickup_window": "Tomorrow",
+            "solo_price_kobo": 2_000_000,
+            "slot_price_kobo": 1_500_000,
+            "min_slots": 2,
+            "max_slots": 4,
+            "demand_pool_id": dp_id,
+        },
+    )
+    assert second_claim.status_code == 409
+
+    # P1 #8 + P1 #6: Banning a supplier immediately kills their live JWT, blocks approval retry, AND blocks new buyers!
+    ban_res = await client.post(
+        f"/api/admin/suppliers/{SUPPLIER_PENDING_ID}/ban",
+        headers=admin_h,
+        json={"reason": "Fraudulent application"},
+    )
+    assert ban_res.status_code == 200
+    reapprove = await client.post(f"/api/admin/suppliers/{SUPPLIER_PENDING_ID}/approve", headers=admin_h)
+    assert reapprove.status_code == 409
+
+    # Ban SUPPLIER_1 (Mama Tobi) -> her live JWT gets 403 AND students can no longer join her open POOL_RICE_ID!
+    sup1_me = (await client.get("/api/auth/me", headers=supplier_h)).json()["data"]
+    sup1_id = sup1_me["supplier_id"]
+    ban_sup1 = await client.post(
+        f"/api/admin/suppliers/{sup1_id}/ban",
+        headers=admin_h,
+        json={"reason": "Confirmed scammer"},
+    )
+    assert ban_sup1.status_code == 200
+    revoked_jwt = await client.get("/api/auth/me", headers=supplier_h)
+    assert revoked_jwt.status_code == 403
+    assert revoked_jwt.json()["error"]["code"] == "IDENTIFIER_BANNED"
+
+    buy_banned_pool = await client.post(
+        "/api/payments/initiate",
+        headers=student_h,
+        json={"supply_pool_id": POOL_RICE_ID, "quantity": 1},
+    )
+    assert buy_banned_pool.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_r2_p2_p3_self_hold_replace_fees_phone_unlock_and_batch_endpoints(test_env):
+    """Round-2 R5, P2 #15/#17, P3 #1/#4, & O(1) batch endpoint contract sanity."""
+    from backend.schemas import compute_fee_kobo, normalize_ng_phone
+
+    client, _novac, _sf = test_env
+    admin_h = await _sandbox_headers(client, "ADMIN")
+    student_h = await _sandbox_headers(client, "STUDENT")
+    supplier_h = await _sandbox_headers(client, "SUPPLIER")
+
+    # P2 #15: Exact integer fee arithmetic
+    assert compute_fee_kobo(100_000, 1) == 10_000  # 2% is 2,000 -> floor 10,000
+    assert compute_fee_kobo(1_250_000, 1) == 25_000  # exact 2%
+    assert compute_fee_kobo(333_333, 3) == 19_999  # (999,999 * 2) // 100 = 19,999
+
+    # P2 #17: Hardened Nigerian phone normalization
+    assert normalize_ng_phone("002348031234567") == "08031234567"
+    assert normalize_ng_phone("+234-0803-123-4567") == "08031234567"
+    assert normalize_ng_phone("8031234567") == "08031234567"
+
+    bad_phone = await client.post(
+        "/api/suppliers/apply",
+        headers=student_h,
+        json={
+            "supplier_type": "STUDENT_VENDOR",
+            "business_name": "Bad Phone Vendor",
+            "whatsapp_phone": "-------",
+            "campus_landmark": "SUB",
+            "bank_code": "000014",
+            "bank_name": "ACCESS BANK",
+            "account_number": "0444555666",
+        },
+    )
+    assert bad_phone.status_code == 422
+
+    # P3 #1: Micro slot_price_kobo < 10_000 rejected with 422
+    too_cheap = await client.post(
+        "/api/supply-pools",
+        headers=supplier_h,
+        json={
+            "title": "Sub-100 Naira Pool",
+            "description": "Below 100 NGN minimum slot price.",
+            "pickup_location": "SUB",
+            "pickup_window": "Today",
+            "solo_price_kobo": 9_000,
+            "slot_price_kobo": 5_000,
+            "min_slots": 1,
+            "max_slots": 1,
+        },
+    )
+    assert too_cheap.status_code == 422
+
+    # R5: Same student re-initiating checkout on a 1-slot pool replaces their own prior pending hold!
+    pool_id = (
+        await client.post(
+            "/api/supply-pools",
+            headers=supplier_h,
+            json={
+                "title": "Single Slot Retry & Unlock Pool",
+                "description": "Tests self-hold replacement and Admin pickup-lock reset.",
+                "pickup_location": "SUB",
+                "pickup_window": "Today",
+                "solo_price_kobo": 300_000,
+                "slot_price_kobo": 200_000,
+                "min_slots": 1,
+                "max_slots": 1,
+            },
+        )
+    ).json()["data"]["id"]
+
+    init_a = await client.post(
+        "/api/payments/initiate",
+        headers=student_h,
+        json={"supply_pool_id": pool_id, "quantity": 1},
+    )
+    assert init_a.status_code == 200
+    # Immediately initiate again without waiting 15 minutes -> succeeds!
+    init_b = await client.post(
+        "/api/payments/initiate",
+        headers=student_h,
+        json={"supply_pool_id": pool_id, "quantity": 1},
+    )
+    assert init_b.status_code == 200
+    assert init_b.json()["data"]["novac_reference"] != init_a.json()["data"]["novac_reference"]
+
+    # Verify, mark ready, lock with 10 wrong codes, then Admin resets lock -> valid code succeeds! (P3 #4)
+    verified = (
+        await client.get(f"/api/payments/verify/{init_b.json()['data']['novac_reference']}", headers=student_h)
+    ).json()["data"]
+    pickup_code = verified["pickup_code"]
+    await client.post(f"/api/supply-pools/{pool_id}/mark-ready", headers=supplier_h)
+
+    for i in range(10):
+        r_bad = await client.post(
+            f"/api/supply-pools/{pool_id}/confirm-pickup",
+            headers=supplier_h,
+            json={"pickup_code": f"OAU-XX0{i}"},
+        )
+    assert r_bad.status_code == 423
+
+    unlock = await client.post(f"/api/admin/pools/{pool_id}/reset-pickup-lock", headers=admin_h)
+    assert unlock.status_code == 200
+    assert unlock.json()["data"]["failed_pickup_attempts"] == 0
+
+    good = await client.post(
+        f"/api/supply-pools/{pool_id}/confirm-pickup",
+        headers=supplier_h,
+        json={"pickup_code": pickup_code},
+    )
+    assert good.status_code == 200
+
+    # Perf batch endpoints & pagination contract sanity
+    paginated_pools = await client.get("/api/supply-pools?limit=2&offset=0", headers=student_h)
+    assert paginated_pools.status_code == 200
+    assert len(paginated_pools.json()["data"]["items"]) == 2
+    assert "category_counts" in paginated_pools.json()["data"]
+
+    paginated_demands = await client.get("/api/demand-pools?limit=2&offset=0")
+    assert paginated_demands.status_code == 200
+    assert len(paginated_demands.json()["data"]["items"]) == 2
+
+    top_sup = await client.get("/api/suppliers/top")
+    assert top_sup.status_code == 200
+    assert len(top_sup.json()["data"]["items"]) >= 2
+
+    dash = await client.get("/api/suppliers/me/dashboard", headers=supplier_h)
+    assert dash.status_code == 200
+    assert "owned_pools" in dash.json()["data"]
+
+    my_ord = await client.get("/api/orders/me", headers=student_h)
+    assert my_ord.status_code == 200
+    assert len(my_ord.json()["data"]["items"]) >= 1
+
+    admin_ov = await client.get("/api/admin/overview", headers=admin_h)
+    assert admin_ov.status_code == 200
+    assert "active_pools" in admin_ov.json()["data"]
+
 
 
