@@ -1452,6 +1452,61 @@ async def test_r3_dual_bucket_otp_rate_limit_and_admin_reconcile_payout(test_env
             break
     assert hit_ip_limit is True
 
+    # 6. Stale record_payout_result on a pool NOT in IN_PROGRESS MUST raise 409 (never overwrite pool.status!)
+    from backend.config import Settings as _Settings
+    from backend.errors import AppError
+    from backend.services.payment_bridge import SQLAlchemyPaymentBridge
+    from payments.contracts import TransferResult
+
+    bridge = SQLAlchemyPaymentBridge(session_factory=_sf, settings=_Settings(USE_MOCK_NOVAC=True))
+    # POOL_RICE_ID has payout_status == NONE -> late success=True MUST be rejected!
+    with pytest.raises(AppError) as exc_info:
+        await bridge.record_payout_result(
+            POOL_RICE_ID,
+            TransferResult(
+                payout_reference="PO-STALE-REF",
+                success=True,
+                simulated_sandbox_fallback=False,
+                provider_status="success",
+                message="Stale callback after state change",
+                raw_payload={},
+            ),
+        )
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "PAYOUT_NOT_ELIGIBLE"
+
+    # Already-SUCCEEDED Eggs pool: duplicate success=True is idempotent, stale success=False raises 409!
+    idem = await bridge.record_payout_result(
+        POOL_DISPUTED_EGGS_ID,
+        TransferResult(
+            payout_reference="PO-DUP-OK",
+            success=True,
+            simulated_sandbox_fallback=False,
+            provider_status="success",
+            message="Duplicate success",
+            raw_payload={},
+        ),
+    )
+    assert idem["payout_status"] == "SUCCEEDED"
+    with pytest.raises(AppError) as exc_fail:
+        await bridge.record_payout_result(
+            POOL_DISPUTED_EGGS_ID,
+            TransferResult(
+                payout_reference="PO-STALE-FAIL",
+                success=False,
+                simulated_sandbox_fallback=False,
+                provider_status="failed",
+                message="Stale failure",
+                raw_payload={},
+            ),
+        )
+    assert exc_fail.value.status_code == 409
+
+    # 7. Belt-and-suspenders sk_live_ / pk_live_ prefix detection
+    assert _Settings(NOVAC_SECRET_KEY="sk_live_abc").is_live_novac_keys is True
+    assert _Settings(NOVAC_PUBLIC_KEY="pk_live_abc").is_live_novac_keys is True
+
+
 
 
 

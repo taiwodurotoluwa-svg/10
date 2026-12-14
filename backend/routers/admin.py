@@ -205,10 +205,15 @@ async def reconcile_stuck_payout(
 
     note = req.note.strip() or f"Admin reconciled IN_PROGRESS payout as {req.action}."
     is_success = req.action == "MARK_SUCCEEDED"
+    payout_ref = pool.payout_reference
+    payout_amount_kobo = pool.payout_amount_kobo
+    # Release read transaction before nested bridge session writes
+    await db.rollback()
+
     outcome = await domain_port.record_payout_result(
-        pool.id,
+        pool_id,
         TransferResult(
-            payout_reference=pool.payout_reference,
+            payout_reference=payout_ref,
             success=is_success,
             simulated_sandbox_fallback=False,
             provider_status="admin_reconciled_succeeded" if is_success else "admin_reconciled_retryable",
@@ -219,12 +224,12 @@ async def reconcile_stuck_payout(
 
     await record_ledger_event_idempotent(
         db,
-        supply_pool_id=pool.id,
+        supply_pool_id=pool_id,
         slot_order_id=None,
         event_type="ADMIN_OVERRIDE",
-        amount_kobo=pool.payout_amount_kobo if is_success else 0,
-        external_ref=pool.payout_reference,
-        idempotency_key=f"reconcile:{pool.id}:{req.action}:{secrets.token_hex(4)}",
+        amount_kobo=payout_amount_kobo if is_success else 0,
+        external_ref=payout_ref,
+        idempotency_key=f"reconcile:{pool_id}:{req.action}:{secrets.token_hex(4)}",
         metadata={
             "action": req.action,
             "note": note,
@@ -253,6 +258,8 @@ async def process_pool_expiry(
             f"Only FUNDING pools can expire for auto-refund (currently {pool.status}).",
             status_code=409,
         )
+    # Close read transaction before outbound Novac refund I/O + bridge sessions
+    await db.rollback()
 
     outcome = await orchestrate_pool_refunds(
         novac,
@@ -284,6 +291,9 @@ async def resolve_pool_dispute(
             f"Pool must be in DISPUTED status (currently {pool.status}).",
             status_code=409,
         )
+    pool_supplier_id = pool.supplier_id
+    # Close read transaction before outbound Novac transfer/refund I/O + bridge sessions
+    await db.rollback()
 
     if req.resolution == "RELEASE_TO_SUPPLIER":
         outcome = await orchestrate_pool_payout(novac, domain_port, pool_id, actor)
@@ -302,7 +312,7 @@ async def resolve_pool_dispute(
     # P1 #9: Account for any already-confirmed principal on a partially delivered defaulted pool
     confirmed_amt_res = await db.execute(
         select(func.coalesce(func.sum(SlotOrder.unit_price_kobo * SlotOrder.quantity), 0)).where(
-            SlotOrder.supply_pool_id == pool.id,
+            SlotOrder.supply_pool_id == pool_id,
             SlotOrder.status == "CONFIRMED_RECEIVED",
         )
     )
@@ -310,27 +320,27 @@ async def resolve_pool_dispute(
     if confirmed_principal_kobo > 0:
         await record_ledger_event_idempotent(
             db,
-            supply_pool_id=pool.id,
+            supply_pool_id=pool_id,
             slot_order_id=None,
             event_type="PARTIAL_CONFIRMED_HOLD",
             amount_kobo=confirmed_principal_kobo,
-            external_ref=f"HOLD-{pool.id.replace('-', '')[:8].upper()}",
-            idempotency_key=f"partial_hold:{pool.id}",
+            external_ref=f"HOLD-{pool_id.replace('-', '')[:8].upper()}",
+            idempotency_key=f"partial_hold:{pool_id}",
             metadata={"note": "Confirmed delivered slots held pending platform reconciliation"},
         )
 
     # M1 + P4: Strictly once-per-pool atomic SQL strike increment + auto-ban at >= 2!
     strike_inserted = await record_ledger_event_idempotent(
         db,
-        supply_pool_id=pool.id,
+        supply_pool_id=pool_id,
         slot_order_id=None,
         event_type="ADMIN_OVERRIDE",
         amount_kobo=0,
-        external_ref=f"STRIKE-{pool.id.replace('-', '')[:8].upper()}",
-        idempotency_key=f"strike:{pool.id}",
+        external_ref=f"STRIKE-{pool_id.replace('-', '')[:8].upper()}",
+        idempotency_key=f"strike:{pool_id}",
         metadata={"resolution": req.resolution, "note": reason},
     )
-    supplier = await db.get(Supplier, pool.supplier_id)
+    supplier = await db.get(Supplier, pool_supplier_id)
     if supplier is not None and strike_inserted:
         await db.execute(
             update(Supplier)

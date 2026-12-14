@@ -108,6 +108,8 @@ async def create_supply_pool(
         )
 
     assert actor.supplier_id is not None
+    # Release read transaction opened by auth dependency before outbound Gemini HTTP I/O
+    await db.rollback()
     ai_http_client = getattr(request.app.state, "ai_http_client", None)
     sorted_item = await sort_campus_item(
         f"{req.title} {req.description}", settings, http_client=ai_http_client

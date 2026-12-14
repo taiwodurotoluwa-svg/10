@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     def is_live_novac_keys(self) -> bool:
         pk = self.NOVAC_PUBLIC_KEY.strip()
         sk = self.NOVAC_SECRET_KEY.strip()
-        return pk.startswith("nc_livepk_") or sk.startswith("nc_livesk_")
+        return pk.startswith(("nc_livepk_", "pk_live_")) or sk.startswith(("nc_livesk_", "sk_live_"))
 
 
 @lru_cache

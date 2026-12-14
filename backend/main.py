@@ -129,6 +129,8 @@ def create_app(
     app.state.ai_http_client = ai_http_client
     app.state.otp_ip_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
     app.state.otp_email_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=60.0)
+    app.state.demand_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60.0)
+    app.state.apply_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
 
     # P2 #18: Auth uses Authorization: Bearer headers (no cookies), so allow_credentials=False
     app.add_middleware(

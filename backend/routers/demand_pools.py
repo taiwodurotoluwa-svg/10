@@ -21,7 +21,7 @@ from payments.rate_limit import SlidingWindowRateLimiter
 
 router = APIRouter(prefix="/api/demand-pools", tags=["demand-pools"])
 
-_demand_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60.0)
+_default_demand_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60.0)
 
 
 def _format_demand_pool(dp: DemandPool, samples: list[str]) -> dict:
@@ -83,9 +83,14 @@ async def submit_demand_request(
     settings: Settings = Depends(get_settings),
 ):
     """Upload a student item wishlist (zero location fields) -> AI auto-sorts & cross-matches!"""
-    if not await _demand_limiter.check(f"demand_req:{actor.user_id}"):
+    demand_limiter: SlidingWindowRateLimiter = getattr(
+        request.app.state, "demand_limiter", _default_demand_limiter
+    )
+    if not await demand_limiter.check(f"demand_req:{actor.user_id}"):
         raise AppError("RATE_LIMITED", "Too many item requests. Please wait a minute.", status_code=429)
 
+    # Release read transaction opened by auth dependency before outbound Gemini HTTP I/O
+    await db.rollback()
     ai_http_client = getattr(request.app.state, "ai_http_client", None)
     sorted_item = await sort_campus_item(req.raw_item_text, settings, http_client=ai_http_client)
 

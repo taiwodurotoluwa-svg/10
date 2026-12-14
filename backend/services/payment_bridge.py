@@ -540,29 +540,45 @@ class SQLAlchemyPaymentBridge:
     async def record_payout_result(
         self, supply_pool_id: str, result: TransferResult
     ) -> dict[str, Any]:
-        """B3 + F3 + m2: Finalize SETTLED/SUCCEEDED + sync confirmed_slots, or mark FAILED_RETRYABLE."""
+        """Atomic IN_PROGRESS-guarded settlement (prevents stale/concurrent overwrite of pool state)."""
         now = datetime.now(timezone.utc)
         async with self._session_factory() as db:
             pool = await db.get(SupplyPool, supply_pool_id)
             if pool is None:
                 raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
 
-            if pool.payout_status == "SUCCEEDED" and not result.success:
-                return {
-                    "supply_pool_id": pool.id,
-                    "payout_reference": pool.payout_reference or result.payout_reference,
-                    "payout_status": pool.payout_status,
-                    "pool_status": pool.status,
-                    "payout_amount_kobo": pool.payout_amount_kobo,
-                    "simulated_sandbox_fallback": False,
-                    "message": "Payout already settled; ignoring stale failure.",
-                }
-
             if result.success:
-                pool.status = "SETTLED"
-                pool.payout_status = "SUCCEEDED"
-                pool.disputed_slots = 0
-                pool.confirmed_slots = pool.paid_slots
+                upd = await db.execute(
+                    update(SupplyPool)
+                    .where(
+                        SupplyPool.id == pool.id,
+                        SupplyPool.payout_status == "IN_PROGRESS",
+                    )
+                    .values(
+                        status="SETTLED",
+                        payout_status="SUCCEEDED",
+                        disputed_slots=0,
+                        confirmed_slots=SupplyPool.paid_slots,
+                    )
+                )
+                if int(upd.rowcount or 0) == 0:
+                    await db.refresh(pool)
+                    if pool.payout_status == "SUCCEEDED":
+                        return {
+                            "supply_pool_id": pool.id,
+                            "payout_reference": pool.payout_reference or result.payout_reference,
+                            "payout_status": pool.payout_status,
+                            "pool_status": pool.status,
+                            "payout_amount_kobo": pool.payout_amount_kobo,
+                            "simulated_sandbox_fallback": result.simulated_sandbox_fallback,
+                            "message": result.message,
+                        }
+                    raise AppError(
+                        "PAYOUT_NOT_ELIGIBLE",
+                        f"Cannot finalize payout from state {pool.payout_status} (expected IN_PROGRESS).",
+                        status_code=409,
+                    )
+
                 await db.execute(
                     update(SlotOrder)
                     .where(
@@ -584,10 +600,27 @@ class SQLAlchemyPaymentBridge:
                         "simulated_sandbox_fallback": result.simulated_sandbox_fallback,
                     },
                 )
+                await db.commit()
+                await db.refresh(pool)
             else:
-                pool.payout_status = "FAILED_RETRYABLE"
+                upd = await db.execute(
+                    update(SupplyPool)
+                    .where(
+                        SupplyPool.id == pool.id,
+                        SupplyPool.payout_status == "IN_PROGRESS",
+                    )
+                    .values(payout_status="FAILED_RETRYABLE")
+                )
+                if int(upd.rowcount or 0) == 0:
+                    await db.refresh(pool)
+                    raise AppError(
+                        "PAYOUT_NOT_ELIGIBLE",
+                        f"Cannot mark payout failed from state {pool.payout_status} (expected IN_PROGRESS).",
+                        status_code=409,
+                    )
+                await db.commit()
+                await db.refresh(pool)
 
-            await db.commit()
             return {
                 "supply_pool_id": pool.id,
                 "payout_reference": result.payout_reference,

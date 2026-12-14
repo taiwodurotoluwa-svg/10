@@ -154,19 +154,22 @@ async def init_db(engine: AsyncEngine) -> None:
             await conn.execute(text("SELECT pg_advisory_xact_lock(902104209)"))
         await conn.run_sync(Base.metadata.create_all)
         if conn.dialect.name == "postgresql":
-            # P2: Safe idempotent column additions for pre-existing v1 Neon databases
-            await conn.execute(
-                text(
-                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
-                    "otp_failed_attempts INTEGER NOT NULL DEFAULT 0"
-                )
-            )
-            await conn.execute(
-                text(
-                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
-                    "is_banned BOOLEAN NOT NULL DEFAULT FALSE"
-                )
-            )
+            # Safe idempotent column & index backfills for pre-existing v1 Neon databases
+            for ddl in (
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS otp_failed_attempts INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE",
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_suppliers_active_bank_account "
+                "ON suppliers (bank_code, account_number) WHERE status != 'BANNED'",
+                "CREATE INDEX IF NOT EXISTS ix_slot_orders_pool_status "
+                "ON slot_orders (supply_pool_id, status)",
+                "CREATE INDEX IF NOT EXISTS ix_slot_orders_pool_student "
+                "ON slot_orders (supply_pool_id, student_id)",
+                "CREATE INDEX IF NOT EXISTS ix_ledger_pool_created "
+                "ON escrow_ledger_events (supply_pool_id, created_at)",
+                "CREATE INDEX IF NOT EXISTS ix_demand_req_pool_created "
+                "ON demand_requests (demand_pool_id, created_at)",
+            ):
+                await conn.execute(text(ddl))
 
 
 async def session_dependency(

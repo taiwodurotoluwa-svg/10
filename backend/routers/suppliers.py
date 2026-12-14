@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +25,7 @@ from payments.rate_limit import SlidingWindowRateLimiter
 router = APIRouter(prefix="/api/suppliers", tags=["suppliers"])
 
 _OAU_MATRIC_RE = re.compile(r"^[A-Z]{2,4}/\d{4}/\d{3,4}$")
-_apply_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
+_default_apply_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
 
 
 @router.get("/top")
@@ -112,6 +112,7 @@ async def get_supplier_profile(supplier_id: str, db: AsyncSession = Depends(get_
 @router.post("/apply")
 async def apply_as_supplier(
     req: ApplySupplierRequest,
+    request: Request,
     actor: AuthenticatedActor = Depends(get_current_actor),
     db: AsyncSession = Depends(get_db),
     novac: NovacGatewayPort = Depends(get_novac),
@@ -120,7 +121,10 @@ async def apply_as_supplier(
     if actor.role == "ADMIN":
         raise AppError("FORBIDDEN", "Admin accounts cannot apply as suppliers.", status_code=403)
 
-    if not await _apply_limiter.check(f"sup_apply:{actor.user_id}"):
+    apply_limiter: SlidingWindowRateLimiter = getattr(
+        request.app.state, "apply_limiter", _default_apply_limiter
+    )
+    if not await apply_limiter.check(f"sup_apply:{actor.user_id}"):
         raise AppError(
             "RATE_LIMITED",
             "Too many supplier verification attempts. Please wait a minute.",
