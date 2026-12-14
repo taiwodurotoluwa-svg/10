@@ -15,12 +15,14 @@ build/
 npm-debug.log*
 pnpm-debug.log*
 
-# Python
+# Python & Local DBs
 .venv/
 venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+*.db
+*.sqlite3
 
 # Local AI Review Bundles (never commit)
 reviews/

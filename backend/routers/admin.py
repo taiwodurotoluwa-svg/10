@@ -1,0 +1,236 @@
+"""Admin Moderation, Supplier Approve/Ban Blacklist, On-Demand Expiry & Dispute Resolution."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.deps import get_db, get_domain_port, get_novac, require_admin
+from backend.errors import AppError, ok_response
+from backend.models import EscrowLedgerEvent, Supplier, SupplyPool
+from backend.schemas import BanSupplierRequest, ResolveDisputeRequest, iso_utc, mask_external_ref
+from backend.services.escrow import (
+    ban_supplier_and_blacklist,
+    build_supplier_summary,
+    orchestrate_pool_payout,
+    orchestrate_pool_refunds,
+    record_ledger_event_idempotent,
+    serialize_supply_pool,
+)
+from payments.contracts import AuthenticatedActor, NovacGatewayPort, PaymentDomainPort
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+@router.get("/overview")
+async def get_admin_overview(
+    actor: AuthenticatedActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    pending_res = await db.execute(
+        select(Supplier)
+        .where(Supplier.status == "PENDING_APPROVAL")
+        .order_by(Supplier.created_at.asc())
+    )
+    pending_suppliers = [
+        {
+            "id": s.id,
+            "supplier_type": s.supplier_type,
+            "business_name": s.business_name,
+            "whatsapp_phone": s.whatsapp_phone,
+            "campus_landmark": s.campus_landmark,
+            "bank_code": s.bank_code,
+            "bank_name": s.bank_name,
+            "account_number": s.account_number,
+            "verified_account_name": s.verified_account_name,
+            "status": s.status,
+            "bank_verified": bool(s.verified_account_name),
+            "created_at": iso_utc(s.created_at),
+        }
+        for s in pending_res.scalars().all()
+    ]
+
+    supplier_cache: dict[str, dict] = {}
+    active_res = await db.execute(
+        select(SupplyPool)
+        .where(SupplyPool.status.in_(("FUNDING", "ESCROWED_LOCKED", "READY_FOR_PICKUP")))
+        .order_by(SupplyPool.created_at.desc())
+    )
+    active_pools = [
+        await serialize_supply_pool(db, p, actor, supplier_cache=supplier_cache)
+        for p in active_res.scalars().all()
+    ]
+
+    disputed_res = await db.execute(
+        select(SupplyPool)
+        .where(SupplyPool.status == "DISPUTED")
+        .order_by(SupplyPool.created_at.desc())
+    )
+    disputed_pools = [
+        await serialize_supply_pool(db, p, actor, supplier_cache=supplier_cache)
+        for p in disputed_res.scalars().all()
+    ]
+
+    ledger_res = await db.execute(
+        select(EscrowLedgerEvent).order_by(EscrowLedgerEvent.created_at.desc()).limit(25)
+    )
+    recent_ledger_events = [
+        {
+            "id": ev.id,
+            "supply_pool_id": ev.supply_pool_id,
+            "event_type": ev.event_type,
+            "amount_kobo": ev.amount_kobo,
+            "external_ref": mask_external_ref(ev.external_ref),
+            "created_at": iso_utc(ev.created_at),
+        }
+        for ev in ledger_res.scalars().all()
+    ]
+
+    return ok_response(
+        {
+            "pending_suppliers": pending_suppliers,
+            "active_pools": active_pools,
+            "disputed_pools": disputed_pools,
+            "recent_ledger_events": recent_ledger_events,
+        }
+    )
+
+
+@router.post("/suppliers/{supplier_id}/approve")
+async def approve_supplier(
+    supplier_id: str,
+    actor: AuthenticatedActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    supplier = await db.get(Supplier, supplier_id)
+    if supplier is None:
+        raise AppError("NOT_FOUND", "Supplier not found.", status_code=404)
+    if supplier.status == "BANNED":
+        raise AppError("FORBIDDEN", "Banned suppliers cannot be approved.", status_code=409)
+
+    supplier.status = "VERIFIED"
+    supplier.approved_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(supplier)
+
+    return ok_response(await build_supplier_summary(db, supplier, include_details=False))
+
+
+@router.post("/suppliers/{supplier_id}/ban")
+async def ban_supplier(
+    supplier_id: str,
+    req: BanSupplierRequest,
+    actor: AuthenticatedActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ban a pending or verified supplier & blacklist their bank, phone, email, and matric (F8)."""
+    supplier = await db.get(Supplier, supplier_id)
+    if supplier is None:
+        raise AppError("NOT_FOUND", "Supplier not found.", status_code=404)
+
+    await ban_supplier_and_blacklist(db, supplier, req.reason.strip())
+    await db.commit()
+    await db.refresh(supplier)
+
+    return ok_response(await build_supplier_summary(db, supplier, include_details=False))
+
+
+@router.post("/pools/{pool_id}/process-expiry")
+async def process_pool_expiry(
+    pool_id: str,
+    actor: AuthenticatedActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    novac: NovacGatewayPort = Depends(get_novac),
+    domain_port: PaymentDomainPort = Depends(get_domain_port),
+):
+    """On-demand deadline expiry trigger -> fires shared Novac Refund orchestration (MAJOR 7 + F9)."""
+    pool = await db.get(SupplyPool, pool_id)
+    if pool is None:
+        raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
+    if pool.status not in ("FUNDING", "EXPIRED_REFUNDED"):
+        raise AppError(
+            "PAYOUT_NOT_ELIGIBLE",
+            f"Only FUNDING pools can expire for auto-refund (currently {pool.status}).",
+            status_code=409,
+        )
+
+    outcome = await orchestrate_pool_refunds(
+        novac,
+        domain_port,
+        pool_id,
+        reason="Pool funding deadline expired without reaching minimum slots.",
+        actor=actor,
+        target_pool_status="EXPIRED_REFUNDED",
+    )
+    return ok_response(outcome)
+
+
+@router.post("/pools/{pool_id}/resolve-dispute")
+async def resolve_pool_dispute(
+    pool_id: str,
+    req: ResolveDisputeRequest,
+    actor: AuthenticatedActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    novac: NovacGatewayPort = Depends(get_novac),
+    domain_port: PaymentDomainPort = Depends(get_domain_port),
+):
+    """Resolve a DISPUTED pool via shared payout OR refund+strike/auto-ban pipeline (F3 + F9)."""
+    pool = await db.get(SupplyPool, pool_id)
+    if pool is None:
+        raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
+    if pool.status != "DISPUTED":
+        raise AppError(
+            "PAYOUT_NOT_ELIGIBLE",
+            f"Pool must be in DISPUTED status (currently {pool.status}).",
+            status_code=409,
+        )
+
+    if req.resolution == "RELEASE_TO_SUPPLIER":
+        outcome = await orchestrate_pool_payout(novac, domain_port, pool_id, actor)
+        return ok_response({"resolution": req.resolution, **outcome})
+
+    # REFUND_AND_STRIKE: refund all unpaid-confirmed/disputed orders, apply strike, auto-ban at >= 2!
+    reason = req.note.strip() or "Admin confirmed supplier default on disputed pool."
+    refund_outcome = await orchestrate_pool_refunds(
+        novac,
+        domain_port,
+        pool_id,
+        reason=reason,
+        actor=actor,
+        target_pool_status="DEFAULTED_REFUNDED",
+    )
+
+    supplier = await db.get(Supplier, pool.supplier_id)
+    supplier_status = None
+    strikes_count = 0
+    if supplier is not None:
+        supplier.strikes_count += 1
+        strikes_count = supplier.strikes_count
+        if supplier.strikes_count >= 2:
+            await ban_supplier_and_blacklist(
+                db, supplier, f"Auto-banned after {supplier.strikes_count} defaults ({reason})"
+            )
+        supplier_status = supplier.status
+        await record_ledger_event_idempotent(
+            db,
+            supply_pool_id=pool.id,
+            slot_order_id=None,
+            event_type="ADMIN_OVERRIDE",
+            amount_kobo=0,
+            external_ref=f"STRIKE-{pool.id.replace('-', '')[:8].upper()}",
+            idempotency_key=f"strike:{pool.id}:{supplier.strikes_count}",
+            metadata={"resolution": req.resolution, "note": reason, "strikes_count": strikes_count},
+        )
+        await db.commit()
+
+    return ok_response(
+        {
+            "resolution": req.resolution,
+            **refund_outcome,
+            "supplier_strikes_count": strikes_count,
+            "supplier_status": supplier_status,
+        }
+    )

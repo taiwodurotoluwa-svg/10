@@ -1,0 +1,144 @@
+"""Pydantic v2 request/response schemas & shared formatting helpers (`schema_version: 1.0.1`)."""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+CANONICAL_CATEGORIES: tuple[str, ...] = (
+    "Foodstuffs & Groceries",
+    "Academics & Lab Gear",
+    "Hostel & Utilities",
+    "Exam-Break Transport",
+    "Essentials",
+)
+
+DEFAULT_CATEGORY_IMAGES: dict[str, str] = {
+    "Foodstuffs & Groceries": "https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80",
+    "Academics & Lab Gear": "https://images.unsplash.com/photo-1582719471384-894fbb16e074?auto=format&fit=crop&w=800&q=80",
+    "Hostel & Utilities": "https://images.unsplash.com/photo-1585771724684-38269d6639fd?auto=format&fit=crop&w=800&q=80",
+    "Exam-Break Transport": "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=800&q=80",
+    "Essentials": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=800&q=80",
+}
+
+
+def compute_fee_kobo(slot_price_kobo: int, quantity: int = 1) -> int:
+    """Shared FE/BE fee formula: 2% of principal, minimum NGN 100 (10,000 kobo)."""
+    principal = slot_price_kobo * quantity
+    return max(10_000, math.floor(principal * 0.02))
+
+
+def mask_external_ref(ref: str) -> str:
+    """Mask full payment references in public pool ledgers to prevent F1 pickup-code theft."""
+    cleaned = (ref or "").strip()
+    if len(cleaned) <= 8:
+        return "***" + cleaned[-3:] if len(cleaned) >= 3 else "***"
+    parts = cleaned.split("-")
+    if len(parts) >= 3:
+        prefix = "-".join(parts[:2])
+        suffix = cleaned[-4:]
+        return f"{prefix}-***{suffix}"
+    return f"{cleaned[:6]}***{cleaned[-4:]}"
+
+
+def split_full_name(full_name: str) -> tuple[str, str]:
+    """Safely split single- or multi-word names for Novac CheckoutCustomerData (F14)."""
+    cleaned = " ".join((full_name or "").strip().split())
+    if not cleaned:
+        return "OAU", "Student"
+    parts = cleaned.split(" ", 1)
+    first = parts[0]
+    last = parts[1] if len(parts) > 1 and parts[1].strip() else parts[0]
+    return first, last
+
+
+def iso_utc(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+# --- Auth Requests ---
+
+
+class StudentOtpRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    matric_no: str = Field(..., min_length=6, max_length=32)
+    full_name: str = Field(..., min_length=2, max_length=120)
+
+
+class StudentOtpVerifyRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    otp: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class SandboxLoginRequest(BaseModel):
+    role: Literal["STUDENT", "SUPPLIER", "ADMIN"]
+
+
+# --- Supply Pool Requests ---
+
+
+class CreateSupplyPoolRequest(BaseModel):
+    title: str = Field(..., min_length=4, max_length=200)
+    description: str = Field(..., min_length=10, max_length=2000)
+    image_url: str = Field(default="", max_length=1000)
+    pickup_location: str = Field(..., min_length=3, max_length=200)
+    pickup_window: str = Field(..., min_length=3, max_length=200)
+    solo_price_kobo: int = Field(..., gt=0)
+    slot_price_kobo: int = Field(..., gt=0)
+    min_slots: int = Field(..., ge=1, le=500)
+    max_slots: int = Field(..., ge=1, le=500)
+    funding_deadline_hours: int = Field(default=48, ge=1, le=336)
+    demand_pool_id: str | None = None
+
+
+class ConfirmPickupRequest(BaseModel):
+    pickup_code: str = Field(..., min_length=4, max_length=24)
+
+
+# --- Demand Pool Requests ---
+
+
+class CreateDemandRequest(BaseModel):
+    raw_item_text: str = Field(..., min_length=3, max_length=300)
+    quantity: int = Field(default=1, ge=1, le=50)
+    target_price_kobo: int = Field(..., gt=0)
+
+
+# --- Order Requests ---
+
+
+class DisputeOrderRequest(BaseModel):
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+class RateSupplierRequest(BaseModel):
+    stars: int = Field(..., ge=1, le=5)
+    comment: str = Field(default="", max_length=500)
+
+
+# --- Supplier & Admin Requests ---
+
+
+class ApplySupplierRequest(BaseModel):
+    supplier_type: Literal["STUDENT_VENDOR", "CAMPUS_VENDOR"]
+    business_name: str = Field(..., min_length=3, max_length=160)
+    whatsapp_phone: str = Field(..., min_length=7, max_length=32)
+    campus_landmark: str = Field(..., min_length=3, max_length=200)
+    matric_no: str | None = None
+    bank_code: str = Field(..., min_length=2, max_length=20)
+    bank_name: str = Field(..., min_length=2, max_length=120)
+    account_number: str = Field(..., min_length=10, max_length=10, pattern=r"^\d{10}$")
+
+
+class BanSupplierRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class ResolveDisputeRequest(BaseModel):
+    resolution: Literal["REFUND_AND_STRIKE", "RELEASE_TO_SUPPLIER"]
+    note: str = Field(default="", max_length=500)
