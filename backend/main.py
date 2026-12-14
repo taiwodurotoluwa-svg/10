@@ -25,6 +25,7 @@ from payments.contracts import NovacGatewayPort
 from payments.exceptions import NovacApiError
 from payments.mock_novac import MockNovacClient
 from payments.novac_client import NovacClient
+from payments.rate_limit import SlidingWindowRateLimiter
 from payments.router import create_payments_router
 
 logger = logging.getLogger("backend.main")
@@ -126,6 +127,8 @@ def create_app(
     app.state.novac_mode = novac_mode
     app.state.domain_port = domain_port
     app.state.ai_http_client = ai_http_client
+    app.state.otp_ip_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
+    app.state.otp_email_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=60.0)
 
     # P2 #18: Auth uses Authorization: Bearer headers (no cookies), so allow_credentials=False
     app.add_middleware(

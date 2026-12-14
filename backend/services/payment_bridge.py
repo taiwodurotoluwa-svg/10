@@ -547,6 +547,17 @@ class SQLAlchemyPaymentBridge:
             if pool is None:
                 raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
 
+            if pool.payout_status == "SUCCEEDED" and not result.success:
+                return {
+                    "supply_pool_id": pool.id,
+                    "payout_reference": pool.payout_reference or result.payout_reference,
+                    "payout_status": pool.payout_status,
+                    "pool_status": pool.status,
+                    "payout_amount_kobo": pool.payout_amount_kobo,
+                    "simulated_sandbox_fallback": False,
+                    "message": "Payout already settled; ignoring stale failure.",
+                }
+
             if result.success:
                 pool.status = "SETTLED"
                 pool.payout_status = "SUCCEEDED"

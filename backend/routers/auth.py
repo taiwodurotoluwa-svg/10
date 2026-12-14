@@ -31,7 +31,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 _OAU_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@student\.oauife\.edu\.ng$", re.IGNORECASE)
 _OAU_MATRIC_RE = re.compile(r"^[A-Z]{2,4}/\d{4}/\d{3,4}$")
-_otp_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60.0)
+_default_otp_ip_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
+_default_otp_email_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=60.0)
 
 
 def _hash_otp(email: str, otp: str, secret: str) -> str:
@@ -67,11 +68,19 @@ async def request_student_otp(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    client_key = (request.client.host if request.client else "unknown") + ":" + req.email.strip().lower()
-    if not await _otp_limiter.check(f"otp_req:{client_key}"):
+    client_ip = request.client.host if request.client else "unknown"
+    email = req.email.strip().lower()
+    ip_limiter: SlidingWindowRateLimiter = getattr(
+        request.app.state, "otp_ip_limiter", _default_otp_ip_limiter
+    )
+    email_limiter: SlidingWindowRateLimiter = getattr(
+        request.app.state, "otp_email_limiter", _default_otp_email_limiter
+    )
+    if not await ip_limiter.check(f"otp_ip:{client_ip}") or not await email_limiter.check(
+        f"otp_email:{email}"
+    ):
         raise AppError("RATE_LIMITED", "Too many OTP requests. Please wait a minute.", status_code=429)
 
-    email = req.email.strip().lower()
     matric = req.matric_no.strip().upper()
     full_name = " ".join(req.full_name.strip().split())
 

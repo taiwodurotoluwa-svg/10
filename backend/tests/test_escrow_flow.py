@@ -1353,5 +1353,105 @@ async def test_r2_p2_p3_self_hold_replace_fees_phone_unlock_and_batch_endpoints(
     assert admin_ov.status_code == 200
     assert "active_pools" in admin_ov.json()["data"]
 
+    # Audit log check: reset-pickup-lock MUST write an ADMIN_OVERRIDE event in escrow_ledger!
+    unlocked_pool = (await client.get(f"/api/supply-pools/{pool_id}", headers=admin_h)).json()["data"]
+    assert any(ev["event_type"] == "ADMIN_OVERRIDE" for ev in unlocked_pool["escrow_ledger"])
+
+
+@pytest.mark.asyncio
+async def test_r3_dual_bucket_otp_rate_limit_and_admin_reconcile_payout(test_env):
+    """Final polish: IP-only + per-email OTP rate limiters AND Admin IN_PROGRESS payout reconciliation."""
+    client, novac, _sf = test_env
+    admin_h = await _sandbox_headers(client, "ADMIN")
+
+    # 1. Reconcile rejects pools NOT in IN_PROGRESS (409)
+    not_stuck = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/reconcile-payout",
+        headers=admin_h,
+        json={"action": "MARK_RETRYABLE", "note": "Should fail when NONE"},
+    )
+    assert not_stuck.status_code == 409
+
+    # 2. Simulate ambiguous 408 timeout -> leaves pool frozen in IN_PROGRESS -> Admin reconciles MARK_RETRYABLE
+    async def _raise_408(_instr):
+        raise NovacApiError("Gateway timeout", status_code=408)
+
+    orig_transfer = novac.initiate_transfer
+    novac.initiate_transfer = _raise_408  # type: ignore[method-assign]
+    r_timeout = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "RELEASE_TO_SUPPLIER", "note": "Timeout #1"},
+    )
+    assert r_timeout.status_code == 408
+
+    rec_retry = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/reconcile-payout",
+        headers=admin_h,
+        json={"action": "MARK_RETRYABLE", "note": "Confirmed absent on Novac dashboard"},
+    )
+    assert rec_retry.status_code == 200, rec_retry.text
+    assert rec_retry.json()["data"]["payout_status"] == "FAILED_RETRYABLE"
+
+    # 3. Retry hits another 408 -> Admin checks Novac dashboard, sees it went through -> MARK_SUCCEEDED settles!
+    r_timeout2 = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "RELEASE_TO_SUPPLIER", "note": "Timeout #2"},
+    )
+    assert r_timeout2.status_code == 408
+    novac.initiate_transfer = orig_transfer  # type: ignore[method-assign]
+
+    rec_ok = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/reconcile-payout",
+        headers=admin_h,
+        json={"action": "MARK_SUCCEEDED", "note": "Verified settled on Novac dashboard"},
+    )
+    assert rec_ok.status_code == 200, rec_ok.text
+    assert rec_ok.json()["data"]["pool_status"] == "SETTLED"
+    assert rec_ok.json()["data"]["payout_status"] == "SUCCEEDED"
+
+    eggs_after = (
+        await client.get(f"/api/supply-pools/{POOL_DISPUTED_EGGS_ID}", headers=admin_h)
+    ).json()["data"]
+    ev_types = {ev["event_type"] for ev in eggs_after["escrow_ledger"]}
+    assert "PAYOUT_SUPPLIER" in ev_types
+    assert "ADMIN_OVERRIDE" in ev_types
+
+    # 4. Per-email OTP bucket caps at 5/min (6th returns 429)
+    for i in range(6):
+        resp = await client.post(
+            "/api/auth/student/request-otp",
+            json={
+                "email": "same.student@student.oauife.edu.ng",
+                "matric_no": "MTH/2023/001",
+                "full_name": "Same Student",
+            },
+        )
+        if i < 5:
+            assert resp.status_code == 200
+        else:
+            assert resp.status_code == 429
+            assert resp.json()["error"]["code"] == "RATE_LIMITED"
+
+    # 5. IP-only OTP bucket caps at 20/min even when attacker rotates distinct OAU emails!
+    # (6 calls above already consumed 6 of 20 IP slots; requests 7..20 succeed, #21 MUST hit 429!)
+    hit_ip_limit = False
+    for idx in range(20):
+        resp = await client.post(
+            "/api/auth/student/request-otp",
+            json={
+                "email": f"flood{idx}@student.oauife.edu.ng",
+                "matric_no": f"CSC/2023/{100 + idx:03d}",
+                "full_name": f"Flood User {idx}",
+            },
+        )
+        if resp.status_code == 429:
+            hit_ip_limit = True
+            assert resp.json()["error"]["code"] == "RATE_LIMITED"
+            break
+    assert hit_ip_limit is True
+
+
 
 

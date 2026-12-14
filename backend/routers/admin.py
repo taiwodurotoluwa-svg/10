@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import secrets
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select, update
@@ -11,7 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.deps import get_db, get_domain_port, get_novac, require_admin
 from backend.errors import AppError, ok_response
 from backend.models import EscrowLedgerEvent, SlotOrder, Supplier, SupplyPool
-from backend.schemas import BanSupplierRequest, ResolveDisputeRequest, iso_utc, mask_external_ref
+from backend.schemas import (
+    BanSupplierRequest,
+    ReconcilePayoutRequest,
+    ResolveDisputeRequest,
+    iso_utc,
+    mask_external_ref,
+)
 from backend.services.escrow import (
     ban_supplier_and_blacklist,
     build_supplier_summary,
@@ -20,7 +27,7 @@ from backend.services.escrow import (
     record_ledger_event_idempotent,
     serialize_supply_pools_batch,
 )
-from payments.contracts import AuthenticatedActor, NovacGatewayPort, PaymentDomainPort
+from payments.contracts import AuthenticatedActor, NovacGatewayPort, PaymentDomainPort, TransferResult
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -153,13 +160,79 @@ async def reset_pool_pickup_lock(
     actor: AuthenticatedActor = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """P3 #4: Admin unlock endpoint for pools locked at 10 wrong pickup-code attempts."""
+    """Admin unlock endpoint for pools locked at 10 wrong pickup-code attempts (with ledger audit)."""
     pool = await db.get(SupplyPool, pool_id)
     if pool is None:
         raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
+    prev_attempts = pool.failed_pickup_attempts
     pool.failed_pickup_attempts = 0
+    await record_ledger_event_idempotent(
+        db,
+        supply_pool_id=pool.id,
+        slot_order_id=None,
+        event_type="ADMIN_OVERRIDE",
+        amount_kobo=0,
+        external_ref=f"UNLOCK-{pool.id.replace('-', '')[:8].upper()}",
+        idempotency_key=f"unlock:{pool.id}:{secrets.token_hex(4)}",
+        metadata={
+            "action": "RESET_PICKUP_LOCK",
+            "previous_failed_attempts": prev_attempts,
+            "admin_user_id": actor.user_id,
+        },
+    )
     await db.commit()
     return ok_response({"supply_pool_id": pool.id, "failed_pickup_attempts": 0})
+
+
+@router.post("/pools/{pool_id}/reconcile-payout")
+async def reconcile_stuck_payout(
+    pool_id: str,
+    req: ReconcilePayoutRequest,
+    actor: AuthenticatedActor = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    domain_port: PaymentDomainPort = Depends(get_domain_port),
+):
+    """Admin recovery for an ambiguous 408/5xx payout frozen in IN_PROGRESS after checking Novac."""
+    pool = await db.get(SupplyPool, pool_id)
+    if pool is None:
+        raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
+    if pool.payout_status != "IN_PROGRESS" or not pool.payout_reference:
+        raise AppError(
+            "PAYOUT_NOT_ELIGIBLE",
+            f"Only pools with payout_status=IN_PROGRESS can be reconciled (currently {pool.payout_status}).",
+            status_code=409,
+        )
+
+    note = req.note.strip() or f"Admin reconciled IN_PROGRESS payout as {req.action}."
+    is_success = req.action == "MARK_SUCCEEDED"
+    outcome = await domain_port.record_payout_result(
+        pool.id,
+        TransferResult(
+            payout_reference=pool.payout_reference,
+            success=is_success,
+            simulated_sandbox_fallback=False,
+            provider_status="admin_reconciled_succeeded" if is_success else "admin_reconciled_retryable",
+            message=note,
+            raw_payload={"reconciled_by": actor.user_id, "action": req.action},
+        ),
+    )
+
+    await record_ledger_event_idempotent(
+        db,
+        supply_pool_id=pool.id,
+        slot_order_id=None,
+        event_type="ADMIN_OVERRIDE",
+        amount_kobo=pool.payout_amount_kobo if is_success else 0,
+        external_ref=pool.payout_reference,
+        idempotency_key=f"reconcile:{pool.id}:{req.action}:{secrets.token_hex(4)}",
+        metadata={
+            "action": req.action,
+            "note": note,
+            "admin_user_id": actor.user_id,
+        },
+    )
+    await db.commit()
+    return ok_response({"action": req.action, **outcome})
 
 
 @router.post("/pools/{pool_id}/process-expiry")

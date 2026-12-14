@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import re
 from datetime import datetime, timezone
 from typing import Literal
@@ -180,4 +179,9 @@ class BanSupplierRequest(BaseModel):
 
 class ResolveDisputeRequest(BaseModel):
     resolution: Literal["REFUND_AND_STRIKE", "RELEASE_TO_SUPPLIER"]
+    note: str = Field(default="", max_length=500)
+
+
+class ReconcilePayoutRequest(BaseModel):
+    action: Literal["MARK_SUCCEEDED", "MARK_RETRYABLE"]
     note: str = Field(default="", max_length=500)
