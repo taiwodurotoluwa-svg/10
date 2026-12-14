@@ -1,0 +1,119 @@
+.demand-hero {
+  padding: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  background:
+    radial-gradient(circle at 92% 18%, rgba(194, 65, 12, 0.08), transparent 45%),
+    var(--surface-card);
+}
+
+.demand-hero-title {
+  font-size: clamp(23px, 2.8vw, 30px);
+  line-height: 1.15;
+  margin-top: 10px;
+}
+
+.demand-hero-sub {
+  color: var(--ink-secondary);
+  margin-top: 6px;
+  max-width: 62ch;
+}
+
+.demand-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(295px, 1fr));
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.demand-card {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.demand-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.demand-cat-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--brand-primary);
+}
+
+.demand-open-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--status-funding-bg);
+  color: var(--status-funding);
+  border: 1px solid var(--status-funding-border);
+}
+
+.demand-open-pill.is-converted {
+  background: var(--status-success-bg);
+  color: var(--status-success);
+  border-color: var(--status-success-border);
+}
+
+.demand-stats-box {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.demand-stat-num {
+  display: block;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 17px;
+  color: var(--ink-primary);
+}
+
+.demand-quotes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.demand-quote-item {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.demand-card-cta {
+  margin-top: auto;
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  .demand-hero {
+    padding: 18px 16px;
+  }
+
+  .demand-grid {
+    grid-template-columns: 1fr;
+  }
+}

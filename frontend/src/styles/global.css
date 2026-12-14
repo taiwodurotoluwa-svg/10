@@ -57,6 +57,18 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* App Shell */
 .app-shell {
   min-height: 100vh;
@@ -345,6 +357,71 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Shared Category Filter Strip & Empty Card */
+.market-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.market-category-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+
+.market-category-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.cat-pill:hover {
+  background: var(--surface-subtle);
+  color: var(--ink-primary);
+}
+
+.cat-pill.is-active {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+  color: var(--ink-inverse);
+}
+
+.cat-pill-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.market-empty {
+  padding: 36px 20px;
+  text-align: center;
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
 }
 
 @media (max-width: 640px) {

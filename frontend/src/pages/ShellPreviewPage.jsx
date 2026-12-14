@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ShieldCheck, Sparkles } from "lucide-react";
 import { apiClient, USE_MOCKS } from "../api/client";
 import { formatNaira } from "../api/formatters";
@@ -8,12 +8,13 @@ import { useAuth } from "../context/AuthContext";
 import { StatusBadge } from "../components/StatusBadge";
 
 /**
- * P1 App Shell Preview Page — verifies live mock data, Judge Sandbox role
- * switching, and backend-style allowed_actions reactivity across all 5 routes.
- * Replaced view-by-view in P2, P3, and P4.
+ * Shell Preview Page for upcoming P3 & P4 routes (/pools/:id, /payment/callback,
+ * /orders, /supplier, /admin). Replaced view-by-view in P3 and P4.
  */
 export function ShellPreviewPage({ viewName, routeLabel, milestoneHint }) {
   const { user, openAuthModal } = useAuth();
+  const location = useLocation();
+  const claimDemand = location.state?.claimDemand || null;
   const [pools, setPools] = useState([]);
   const [orders, setOrders] = useState([]);
   const [banksCount, setBanksCount] = useState(0);
@@ -65,6 +66,22 @@ export function ShellPreviewPage({ viewName, routeLabel, milestoneHint }) {
           {BRAND.tagline} Mode: <strong className="mono">{USE_MOCKS ? "VITE_USE_MOCKS=true" : "LIVE API"}</strong>.{" "}
           {milestoneHint}
         </p>
+
+        {claimDemand && (
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: "var(--radius-md)",
+              background: "var(--brand-primary-soft)",
+              border: "1px solid var(--status-success-border)",
+              fontSize: 13.5,
+            }}
+          >
+            Claimed Demand Pool ready for P4 Publish Form:{" "}
+            <strong>{claimDemand.display_title}</strong> ({claimDemand.request_count} students · Avg{" "}
+            <span className="mono">{formatNaira(claimDemand.avg_target_price_kobo)}</span>)
+          </div>
+        )}
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <button type="button" className="btn btn-primary" onClick={openAuthModal}>

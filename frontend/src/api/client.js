@@ -4,7 +4,7 @@ import { computeCheckoutFeeKobo } from "./formatters";
 import { canActAsBuyer, isAdminRole, isVerifiedSupplier } from "../utils/roles";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
-export const USE_MOCKS = String(import.meta.env.VITE_USE_MOCKS ?? "true").toLowerCase() === "true";
+export const USE_MOCKS = String(import.meta.env.VITE_USE_MOCKS ?? "true").trim().toLowerCase() === "true";
 
 // Persist JWT & active user in localStorage so Novac external redirect + return to /payment/callback never loses auth.
 const TOKEN_KEY = "oau_bulkbuy_access_token";
@@ -166,6 +166,103 @@ function withActorOrderActions(order, actor) {
 
 const OAU_EMAIL_REGEX = /^[^@\s]+@student\.oauife\.edu\.ng$/i;
 const OAU_MATRIC_REGEX = /^[A-Z]{2,4}\/\d{4}\/\d{3,4}$/;
+
+function classifyMockDemand(rawText) {
+  const text = String(rawText || "").toLowerCase();
+  if (/(rice|mama\s*gold|ofada)/.test(text)) {
+    return {
+      normalized_item_key: "rice_50kg_bag",
+      category: "Foodstuffs & Groceries",
+      display_title: "50kg Mama Gold Rice Split",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/garri/.test(text)) {
+    return {
+      normalized_item_key: "garri_ijebu_25kg",
+      category: "Foodstuffs & Groceries",
+      display_title: "Ijebu Garri 25kg Bulk Split",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/(beans|oloyin)/.test(text)) {
+    return {
+      normalized_item_key: "beans_oloyin_bag",
+      category: "Foodstuffs & Groceries",
+      display_title: "Oloyin Beans Bulk Bag Split",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/semo/.test(text)) {
+    return {
+      normalized_item_key: "semovita_10kg_pack",
+      category: "Foodstuffs & Groceries",
+      display_title: "Semovita 10kg Bulk Pack",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/(indomie|noodle|super pack)/.test(text)) {
+    return {
+      normalized_item_key: "indomie_super_pack_carton",
+      category: "Foodstuffs & Groceries",
+      display_title: "Indomie Super Pack Cartons",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/(egg|crate)/.test(text)) {
+    return {
+      normalized_item_key: "eggs_crate_jumbo",
+      category: "Foodstuffs & Groceries",
+      display_title: "Farm-Fresh Jumbo Egg Crates",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/(lab\s*coat|white\s*coat)/.test(text)) {
+    return {
+      normalized_item_key: "lab_coat_white",
+      category: "Academics & Lab Gear",
+      display_title: "Heavy Cotton OAU Lab Coats",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/(drawing\s*board|t-square|mee\s*201|textbook|calculator)/.test(text)) {
+    return {
+      normalized_item_key: "engineering_drawing_board",
+      category: "Academics & Lab Gear",
+      display_title: "Engineering Drawing Board + T-Square",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/(gas|cylinder|refill|12\.5kg|12kg|fan|kettle|bucket|lamp)/.test(text)) {
+    return {
+      normalized_item_key: "cooking_gas_refill",
+      category: "Hostel & Utilities",
+      display_title: "12.5kg Cooking Gas Bulk Refill",
+      ai_source: "GEMINI",
+    };
+  }
+  if (/(bus|lagos|berger|ibadan|shuttle|transport|exam\s*break)/.test(text)) {
+    return {
+      normalized_item_key: "bus_oau_lagos_berger",
+      category: "Exam-Break Transport",
+      display_title: "OAU -> Lagos Exam-Break Bus",
+      ai_source: "GEMINI",
+    };
+  }
+
+  const cleanTitle = String(rawText || "Campus Bulk Item").trim().slice(0, 48);
+  const slug =
+    cleanTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "") || "campus_essential";
+  return {
+    normalized_item_key: slug,
+    category: "Essentials",
+    display_title: cleanTitle,
+    ai_source: "FALLBACK",
+  };
+}
 
 function mockError(code, message, status = 400) {
   return { ok: false, status, error: { code, message } };
@@ -361,27 +458,29 @@ export const apiClient = {
     }
 
     const actor = getStoredUser();
-    const categoryCounts = {};
-    for (const pool of mockDb.supplyPools) {
-      categoryCounts[pool.category] = (categoryCounts[pool.category] || 0) + 1;
-    }
-
-    let items = mockDb.supplyPools.map((p) => withActorPoolActions(p, actor));
-    if (category && category !== "All") {
-      items = items.filter((p) => p.category === category);
-    }
+    let base = mockDb.supplyPools.map((p) => withActorPoolActions(p, actor));
     if (status) {
-      items = items.filter((p) => p.status === status);
+      base = base.filter((p) => p.status === status);
     }
     if (search) {
       const q = search.toLowerCase();
-      items = items.filter(
+      base = base.filter(
         (p) =>
           p.title.toLowerCase().includes(q) ||
           p.description.toLowerCase().includes(q) ||
           p.pickup_location.toLowerCase().includes(q)
       );
     }
+
+    const categoryCounts = {};
+    for (const pool of base) {
+      categoryCounts[pool.category] = (categoryCounts[pool.category] || 0) + 1;
+    }
+
+    const items =
+      category && category !== "All"
+        ? base.filter((p) => p.category === category)
+        : base;
     return { ok: true, data: { items, category_counts: categoryCounts } };
   },
 
@@ -408,6 +507,85 @@ export const apiClient = {
     if (category && category !== "All") items = items.filter((d) => d.category === category);
     if (status) items = items.filter((d) => d.status === status);
     return { ok: true, data: { items } };
+  },
+
+  async submitDemandRequest({ raw_item_text, quantity = 1, target_price_kobo }) {
+    const cleanText = String(raw_item_text || "").trim();
+    const qty = Math.max(1, Math.floor(Number(quantity) || 1));
+    const rawTarget = Number(target_price_kobo);
+    const targetKobo = Number.isFinite(rawTarget) ? Math.round(rawTarget) : 0;
+
+    if (!USE_MOCKS) {
+      return requestLive("/api/demand-pools/requests", {
+        method: "POST",
+        body: JSON.stringify({
+          raw_item_text: cleanText,
+          quantity: qty,
+          target_price_kobo: targetKobo,
+        }),
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!actor || !canActAsBuyer(actor)) {
+      return mockError("FORBIDDEN", "Only verified OAU students can submit demand requests.", 403);
+    }
+    if (!cleanText || cleanText.length < 3) {
+      return mockError("VALIDATION_ERROR", "Please describe the item you want to pool.");
+    }
+    if (targetKobo < 10000) {
+      return mockError("VALIDATION_ERROR", "Enter a realistic target budget (at least ₦100).");
+    }
+
+    const sorted = classifyMockDemand(cleanText);
+    let existing = mockDb.demandPools.find(
+      (d) => d.status === "OPEN" && d.normalized_item_key === sorted.normalized_item_key
+    );
+
+    if (existing) {
+      const totalBefore = existing.avg_target_price_kobo * existing.request_count;
+      existing.request_count += 1;
+      existing.avg_target_price_kobo = Math.round(
+        (totalBefore + targetKobo) / existing.request_count
+      );
+      if (!existing.sample_requests.includes(cleanText)) {
+        existing.sample_requests = [cleanText, ...existing.sample_requests].slice(0, 4);
+      }
+    } else {
+      existing = {
+        id: `dem_${Date.now()}`,
+        display_title: sorted.display_title,
+        category: sorted.category,
+        normalized_item_key: sorted.normalized_item_key,
+        request_count: 1,
+        avg_target_price_kobo: targetKobo,
+        status: "OPEN",
+        converted_supply_pool_id: null,
+        sample_requests: [cleanText],
+      };
+      mockDb.demandPools.unshift(existing);
+    }
+
+    const matchedSupplyPools = mockDb.supplyPools
+      .filter((p) => p.status === "FUNDING" && p.normalized_item_key === sorted.normalized_item_key)
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        slot_price_kobo: p.slot_price_kobo,
+        savings_pct: p.savings_pct,
+      }));
+
+    return {
+      ok: true,
+      data: {
+        request_id: `req_mock_${Date.now()}`,
+        ai_source: sorted.ai_source,
+        category: sorted.category,
+        normalized_item_key: sorted.normalized_item_key,
+        demand_pool: clone(existing),
+        matched_supply_pools: matchedSupplyPools,
+      },
+    };
   },
 
   // --- Orders ---

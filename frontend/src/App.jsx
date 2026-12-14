@@ -4,6 +4,8 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import { TopBar } from "./components/TopBar";
 import { AuthModal } from "./components/AuthModal";
 import { LoginPage } from "./pages/LoginPage";
+import { MarketplacePage } from "./pages/MarketplacePage";
+import { DemandBoardPage } from "./pages/DemandBoardPage";
 import { ShellPreviewPage } from "./pages/ShellPreviewPage";
 import { BRAND } from "./config/brand";
 
@@ -34,26 +36,8 @@ function AppShell() {
 
       <main className="app-main">
         <Routes>
-          <Route
-            path="/"
-            element={
-              <ShellPreviewPage
-                viewName="Supply Marketplace"
-                routeLabel="View 1 · /"
-                milestoneHint="Next in P2: Full Supply Pool cards, 5 canonical category pills, savings pills, and Top Verified Campus Suppliers strip."
-              />
-            }
-          />
-          <Route
-            path="/demand"
-            element={
-              <ShellPreviewPage
-                viewName="Student Demand Board"
-                routeLabel="View 2 · /demand"
-                milestoneHint="Next in P2: AI-clustered student wishlists, Request Item Modal, and Supplier Claim & Convert button."
-              />
-            }
-          />
+          <Route path="/" element={<MarketplacePage />} />
+          <Route path="/demand" element={<DemandBoardPage />} />
           <Route
             path="/pools/:id"
             element={
