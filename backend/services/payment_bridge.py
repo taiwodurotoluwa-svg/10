@@ -1,4 +1,4 @@
-"""SQLAlchemy implementation of `payments.contracts.PaymentDomainPort` (F1-F14 hardened)."""
+"""SQLAlchemy implementation of `payments.contracts.PaymentDomainPort` (Post-Audit B2-B4, M2, M7-M8, m2 hardened)."""
 
 from __future__ import annotations
 
@@ -62,6 +62,9 @@ class SQLAlchemyPaymentBridge:
     async def reserve_slot_for_checkout(
         self, actor: AuthenticatedActor, supply_pool_id: str, quantity: int
     ) -> CheckoutInitData:
+        if quantity < 1:
+            raise AppError("BAD_REQUEST", "Quantity must be at least 1.", status_code=400)
+
         now = datetime.now(timezone.utc)
         async with self._session_factory() as db:
             # First expire any stale holds on this pool so capacity stays accurate
@@ -83,6 +86,14 @@ class SQLAlchemyPaymentBridge:
             if pool is None:
                 raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
 
+            # M8: Prevent STUDENT_VENDOR self-purchase & rating farming
+            if actor.supplier_id is not None and actor.supplier_id == pool.supplier_id:
+                raise AppError(
+                    "FORBIDDEN",
+                    "Suppliers cannot purchase slots in their own supply pool.",
+                    status_code=403,
+                )
+
             deadline = pool.funding_deadline
             if deadline.tzinfo is None:
                 deadline = deadline.replace(tzinfo=timezone.utc)
@@ -93,7 +104,6 @@ class SQLAlchemyPaymentBridge:
                     status_code=409,
                 )
 
-            # Active unexpired holds gate (Blocker 2)
             pending_res = await db.execute(
                 select(func.coalesce(func.sum(SlotOrder.quantity), 0)).where(
                     SlotOrder.supply_pool_id == pool.id,
@@ -165,7 +175,7 @@ class SQLAlchemyPaymentBridge:
         result: VerifiedPaymentResult,
         actor: AuthenticatedActor | None = None,
     ) -> tuple[dict[str, Any], RefundInstruction | None]:
-        """F1 + F4 + Blocker 1 + Blocker 2 atomic payment confirmation."""
+        """F1 + F4 + B2 + M7 atomic payment confirmation & late-payment auto-refund."""
         now = datetime.now(timezone.utc)
         async with self._session_factory() as db:
             ord_res = await db.execute(
@@ -229,30 +239,41 @@ class SQLAlchemyPaymentBridge:
                     status_code=400,
                 )
 
-            # Blocker 1: Atomic conditional UPDATE on SlotOrder (retries pickup code on rare collision)
+            # B2 + M7: Claim PENDING_PAYMENT OR EXPIRED_UNPAID (so late bank/USSD payments
+            # after the 15-min hold either get a slot or trigger automatic Novac refund!).
+            # Normalize empty txn_id to None and isolate pickup-code collisions via savepoint.
+            clean_txn_id = (result.novac_transaction_id or "").strip() or None
             rowcount = 0
+            claimed = False
             for _ in range(5):
                 candidate_code = generate_pickup_code()
                 try:
-                    upd_res = await db.execute(
-                        update(SlotOrder)
-                        .where(
-                            SlotOrder.novac_reference == result.novac_reference,
-                            SlotOrder.status == "PENDING_PAYMENT",
+                    async with db.begin_nested():
+                        upd_res = await db.execute(
+                            update(SlotOrder)
+                            .where(
+                                SlotOrder.novac_reference == result.novac_reference,
+                                SlotOrder.status.in_(("PENDING_PAYMENT", "EXPIRED_UNPAID")),
+                            )
+                            .values(
+                                status="PAID_IN_ESCROW",
+                                paid_at=now,
+                                novac_transaction_id=clean_txn_id,
+                                pickup_code=candidate_code,
+                            )
                         )
-                        .values(
-                            status="PAID_IN_ESCROW",
-                            paid_at=now,
-                            novac_transaction_id=result.novac_transaction_id,
-                            pickup_code=candidate_code,
-                        )
-                    )
-                    rowcount = int(upd_res.rowcount or 0)
-                    await db.flush()
+                        rowcount = int(upd_res.rowcount or 0)
+                    claimed = True
                     break
                 except IntegrityError:
-                    await db.rollback()
                     continue
+
+            if not claimed:
+                raise AppError(
+                    "INTERNAL_ERROR",
+                    "Failed to finalize verified payment due to uniqueness conflict.",
+                    status_code=500,
+                )
 
             if rowcount == 0:
                 # Already processed by concurrent webhook/callback — idempotent no-op!
@@ -302,7 +323,7 @@ class SQLAlchemyPaymentBridge:
                 )
                 return payload, None
 
-            # Pool filled while this hold expired — transition to OVERBOOKED_REFUND_PENDING
+            # Pool filled or expired before late payment settled -> automatic Novac refund!
             refund_ref = _make_refund_reference(order.id)
             await db.execute(
                 update(SlotOrder)
@@ -323,7 +344,7 @@ class SQLAlchemyPaymentBridge:
                 novac_reference=order.novac_reference,
                 novac_transaction_id=order.novac_transaction_id,
                 amount_kobo=order.total_paid_kobo,
-                reason="Pool filled before late checkout payment settled; auto-refunding.",
+                reason="Pool filled or closed before late checkout payment settled; auto-refunding.",
                 target_pool_status=None,
             )
             payload = await serialize_slot_order(db, order, include_pickup_code=False)
@@ -332,7 +353,7 @@ class SQLAlchemyPaymentBridge:
     async def prepare_pool_payout(
         self, supply_pool_id: str, actor: AuthenticatedActor
     ) -> PayoutInstruction:
-        """F3: Single-tranche retry-safe payout lock supporting READY_FOR_PICKUP & Admin DISPUTED."""
+        """B3 + B4 + F3: Single-tranche retry-safe full-principal payout lock."""
         async with self._session_factory() as db:
             pool = await db.get(SupplyPool, supply_pool_id)
             if pool is None:
@@ -362,7 +383,8 @@ class SQLAlchemyPaymentBridge:
                         "Pickup confirmation threshold not met or active disputes exist.",
                         status_code=409,
                     )
-                eligible_statuses = ("CONFIRMED_RECEIVED",)
+                # B3: Single-tranche settlement releases full pool principal once >=70% confirmed & 0 disputes
+                eligible_statuses = ("PAID_IN_ESCROW", "CONFIRMED_RECEIVED")
             elif pool.status == "DISPUTED":
                 if not is_admin:
                     raise AppError(
@@ -389,20 +411,24 @@ class SQLAlchemyPaymentBridge:
             if payout_amount_kobo <= 0:
                 raise AppError(
                     "PAYOUT_NOT_ELIGIBLE",
-                    "No confirmed principal balance available to release.",
+                    "No escrowed principal balance available to release.",
                     status_code=409,
                 )
 
             candidate_ref = _make_payout_reference(pool.id)
-            allowed_pool_statuses = ("READY_FOR_PICKUP", "DISPUTED") if is_admin else ("READY_FOR_PICKUP",)
+
+            # B4: Lock strictly on checked pool.status (+ disputed_slots == 0 for READY_FOR_PICKUP)
+            lock_where = [
+                SupplyPool.id == pool.id,
+                SupplyPool.status == pool.status,
+                SupplyPool.payout_status.in_(("NONE", "FAILED_RETRYABLE")),
+            ]
+            if pool.status == "READY_FOR_PICKUP":
+                lock_where.append(SupplyPool.disputed_slots == 0)
 
             lock_res = await db.execute(
                 update(SupplyPool)
-                .where(
-                    SupplyPool.id == pool.id,
-                    SupplyPool.status.in_(allowed_pool_statuses),
-                    SupplyPool.payout_status.in_(("NONE", "FAILED_RETRYABLE")),
-                )
+                .where(*lock_where)
                 .values(
                     payout_status="IN_PROGRESS",
                     payout_reference=func.coalesce(SupplyPool.payout_reference, candidate_ref),
@@ -412,7 +438,7 @@ class SQLAlchemyPaymentBridge:
             if int(lock_res.rowcount or 0) == 0:
                 raise AppError(
                     "PAYOUT_NOT_ELIGIBLE",
-                    "Payout is already in progress or has already settled.",
+                    "Payout is already in progress, disputed, or already settled.",
                     status_code=409,
                 )
             await db.commit()
@@ -433,7 +459,7 @@ class SQLAlchemyPaymentBridge:
     async def record_payout_result(
         self, supply_pool_id: str, result: TransferResult
     ) -> dict[str, Any]:
-        """F3: Finalize SETTLED/SUCCEEDED on success, or FAILED_RETRYABLE on provider rejection."""
+        """B3 + F3 + m2: Finalize SETTLED/SUCCEEDED + sync confirmed_slots, or mark FAILED_RETRYABLE."""
         now = datetime.now(timezone.utc)
         async with self._session_factory() as db:
             pool = await db.get(SupplyPool, supply_pool_id)
@@ -444,7 +470,7 @@ class SQLAlchemyPaymentBridge:
                 pool.status = "SETTLED"
                 pool.payout_status = "SUCCEEDED"
                 pool.disputed_slots = 0
-                # If Admin resolved a dispute in supplier favor, settle disputed/paid orders cleanly
+                pool.confirmed_slots = pool.paid_slots
                 await db.execute(
                     update(SlotOrder)
                     .where(
@@ -487,7 +513,7 @@ class SQLAlchemyPaymentBridge:
         actor: AuthenticatedActor,
         target_pool_status: Literal["EXPIRED_REFUNDED", "DEFAULTED_REFUNDED"] = "EXPIRED_REFUNDED",
     ) -> list[RefundInstruction]:
-        """F9: Mark eligible orders REFUND_PENDING (and re-select REFUND_PENDING on retry)."""
+        """B4 + F9 + m2: Block refund during active payout; converge pending & overbooked refunds."""
         if actor.role != "ADMIN":
             raise AppError("FORBIDDEN", "Only Admin can trigger batch pool refunds.", status_code=403)
 
@@ -496,23 +522,47 @@ class SQLAlchemyPaymentBridge:
             if pool is None:
                 raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
 
-            if pool.status == "SETTLED":
-                raise AppError(
-                    "PAYOUT_NOT_ELIGIBLE",
-                    "Cannot refund a pool whose escrow has already settled to the supplier.",
-                    status_code=409,
+            # B4: Reject pool refunds if payout is IN_PROGRESS or SUCCEEDED (prevents double-spend!)
+            if pool.status == "SETTLED" or pool.payout_status in ("IN_PROGRESS", "SUCCEEDED"):
+                # m2: Still allow retrying orphaned OVERBOOKED_REFUND_PENDING orders independently
+                overbook_res = await db.execute(
+                    select(SlotOrder).where(
+                        SlotOrder.supply_pool_id == pool.id,
+                        SlotOrder.status == "OVERBOOKED_REFUND_PENDING",
+                    )
                 )
+                overbooked = overbook_res.scalars().all()
+                if not overbooked:
+                    raise AppError(
+                        "PAYOUT_NOT_ELIGIBLE",
+                        "Cannot refund a pool while payout is in progress or already settled.",
+                        status_code=409,
+                    )
+                return [
+                    RefundInstruction(
+                        supply_pool_id=pool.id,
+                        order_id=o.id,
+                        refund_reference=o.refund_reference or _make_refund_reference(o.id),
+                        novac_reference=o.novac_reference,
+                        novac_transaction_id=o.novac_transaction_id,
+                        amount_kobo=o.total_paid_kobo,
+                        reason=reason,
+                        target_pool_status=None,
+                    )
+                    for o in overbooked
+                ]
 
             ord_res = await db.execute(
                 select(SlotOrder).where(
                     SlotOrder.supply_pool_id == pool.id,
-                    SlotOrder.status.in_(("PAID_IN_ESCROW", "DISPUTED", "REFUND_PENDING")),
+                    SlotOrder.status.in_(
+                        ("PAID_IN_ESCROW", "DISPUTED", "REFUND_PENDING", "OVERBOOKED_REFUND_PENDING")
+                    ),
                 )
             )
             orders = ord_res.scalars().all()
 
             if not orders:
-                # Zero paid orders left — finalize pool status cleanly
                 pool.status = target_pool_status
                 pool.disputed_slots = 0
                 await db.commit()
@@ -522,6 +572,7 @@ class SQLAlchemyPaymentBridge:
             for order in orders:
                 if not order.refund_reference:
                     order.refund_reference = _make_refund_reference(order.id)
+                is_overbook = order.status == "OVERBOOKED_REFUND_PENDING"
                 if order.status in ("PAID_IN_ESCROW", "DISPUTED"):
                     order.status = "REFUND_PENDING"
                 instructions.append(
@@ -533,7 +584,7 @@ class SQLAlchemyPaymentBridge:
                         novac_transaction_id=order.novac_transaction_id,
                         amount_kobo=order.total_paid_kobo,
                         reason=reason,
-                        target_pool_status=target_pool_status,
+                        target_pool_status=None if is_overbook else target_pool_status,
                     )
                 )
 
@@ -541,7 +592,7 @@ class SQLAlchemyPaymentBridge:
             return instructions
 
     async def record_refund_result(self, result: RefundResult) -> dict[str, Any]:
-        """F2 + F9: Record per-order refund result and converge pool status once all finish."""
+        """F2 + F9 + M2: Idempotent per-order refund recording and batch convergence."""
         now = datetime.now(timezone.utc)
         async with self._session_factory() as db:
             order = await db.get(SlotOrder, result.order_id)
@@ -549,7 +600,9 @@ class SQLAlchemyPaymentBridge:
                 raise AppError("NOT_FOUND", "Order not found for refund recording.", status_code=404)
 
             pool = await db.get(SupplyPool, order.supply_pool_id)
-            if result.success:
+
+            # M2: Do not overwrite refunded_at or re-classify an already-REFUNDED order
+            if result.success and order.status != "REFUNDED":
                 was_overbook = order.status == "OVERBOOKED_REFUND_PENDING"
                 order.status = "REFUNDED"
                 order.refunded_at = now
@@ -569,7 +622,6 @@ class SQLAlchemyPaymentBridge:
                 )
             await db.flush()
 
-            # Converge pool status ONLY when zero refundable orders remain unrefunded
             if pool is not None and result.target_pool_status is not None:
                 rem_res = await db.execute(
                     select(func.count(SlotOrder.id)).where(

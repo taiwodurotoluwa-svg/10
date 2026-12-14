@@ -203,28 +203,27 @@ async def resolve_pool_dispute(
         target_pool_status="DEFAULTED_REFUNDED",
     )
 
+    # M1: Strictly once-per-pool strike deduplicated via unique idempotency_key `strike:{pool.id}`
+    strike_inserted = await record_ledger_event_idempotent(
+        db,
+        supply_pool_id=pool.id,
+        slot_order_id=None,
+        event_type="ADMIN_OVERRIDE",
+        amount_kobo=0,
+        external_ref=f"STRIKE-{pool.id.replace('-', '')[:8].upper()}",
+        idempotency_key=f"strike:{pool.id}",
+        metadata={"resolution": req.resolution, "note": reason},
+    )
     supplier = await db.get(Supplier, pool.supplier_id)
-    supplier_status = None
-    strikes_count = 0
-    if supplier is not None:
+    if supplier is not None and strike_inserted:
         supplier.strikes_count += 1
-        strikes_count = supplier.strikes_count
         if supplier.strikes_count >= 2:
             await ban_supplier_and_blacklist(
                 db, supplier, f"Auto-banned after {supplier.strikes_count} defaults ({reason})"
             )
-        supplier_status = supplier.status
-        await record_ledger_event_idempotent(
-            db,
-            supply_pool_id=pool.id,
-            slot_order_id=None,
-            event_type="ADMIN_OVERRIDE",
-            amount_kobo=0,
-            external_ref=f"STRIKE-{pool.id.replace('-', '')[:8].upper()}",
-            idempotency_key=f"strike:{pool.id}:{supplier.strikes_count}",
-            metadata={"resolution": req.resolution, "note": reason, "strikes_count": strikes_count},
-        )
-        await db.commit()
+    await db.commit()
+    strikes_count = supplier.strikes_count if supplier else 0
+    supplier_status = supplier.status if supplier else None
 
     return ok_response(
         {

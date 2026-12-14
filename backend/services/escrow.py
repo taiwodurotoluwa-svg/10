@@ -1,4 +1,4 @@
-"""Escrow serializers, pickup-code generator, actor-scoped `allowed_actions`, and shared orchestration."""
+"""Escrow serializers, pickup-code generator, actor-scoped `allowed_actions`, and hardened orchestration."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,13 +20,15 @@ from backend.models import (
     SupplierRating,
     SupplyPool,
     User,
+    new_id,
 )
-from backend.schemas import compute_fee_kobo, iso_utc, mask_external_ref
+from backend.schemas import compute_fee_kobo, iso_utc, mask_external_ref, normalize_ng_phone
 from payments.contracts import (
     AuthenticatedActor,
     NovacGatewayPort,
     PaymentDomainPort,
     RefundResult,
+    TransferResult,
 )
 from payments.exceptions import NovacApiError
 
@@ -63,7 +66,6 @@ async def build_supplier_summary(
     db: AsyncSession, supplier: Supplier, *, include_details: bool = False
 ) -> dict[str, Any]:
     """Compute live supplier metrics from SQL (units sold, students served, fulfillment %, rating)."""
-    # Rating stats
     rating_res = await db.execute(
         select(
             func.coalesce(func.avg(SupplierRating.stars), 0.0),
@@ -73,7 +75,6 @@ async def build_supplier_summary(
     avg_raw, reviews_count = rating_res.one()
     avg_rating = round(float(avg_raw), 2) if reviews_count else 0.0
 
-    # Pool fulfillment counts
     pool_res = await db.execute(
         select(SupplyPool.status, func.count(SupplyPool.id))
         .where(SupplyPool.supplier_id == supplier.id)
@@ -85,7 +86,6 @@ async def build_supplier_summary(
     denom = fulfilled_count + defaulted_count
     fulfillment_rate_pct = round((fulfilled_count / denom) * 100) if denom > 0 else 100
 
-    # Units sold & unique students served (confirmed orders)
     sales_res = await db.execute(
         select(
             func.coalesce(func.sum(SlotOrder.quantity), 0),
@@ -166,7 +166,7 @@ async def build_supplier_summary(
 async def compute_pool_allowed_actions(
     db: AsyncSession, pool: SupplyPool, actor: AuthenticatedActor | None
 ) -> dict[str, bool]:
-    """Actor-scoped UI action booleans so Peace never duplicates state-machine logic (F6)."""
+    """Actor-scoped UI action booleans (F6, M8, m1)."""
     actions = {
         "can_join": False,
         "can_mark_ready": False,
@@ -185,22 +185,20 @@ async def compute_pool_allowed_actions(
         deadline = deadline.replace(tzinfo=timezone.utc)
 
     is_student_buyer = actor.role == "STUDENT" or bool(actor.matric_no)
-    is_owning_verified_supplier = (
-        actor.supplier_id is not None
-        and actor.supplier_id == pool.supplier_id
-        and actor.supplier_status == "VERIFIED"
-    )
+    is_owning_supplier = actor.supplier_id is not None and actor.supplier_id == pool.supplier_id
+    is_owning_verified_supplier = is_owning_supplier and actor.supplier_status == "VERIFIED"
     is_admin = actor.role == "ADMIN"
 
     if is_student_buyer:
+        # M8: block self-purchase for owning STUDENT_VENDOR
         if (
-            pool.status in ("FUNDING", "ESCROWED_LOCKED")
+            not is_owning_supplier
+            and pool.status in ("FUNDING", "ESCROWED_LOCKED")
             and pool.paid_slots < pool.max_slots
             and deadline > now
         ):
             actions["can_join"] = True
 
-        # Check student's own orders on this pool for dispute / rating eligibility
         ord_res = await db.execute(
             select(SlotOrder)
             .options(selectinload(SlotOrder.rating))
@@ -210,9 +208,11 @@ async def compute_pool_allowed_actions(
             )
         )
         my_orders = ord_res.scalars().all()
-        if any(o.status == "PAID_IN_ESCROW" for o in my_orders) and pool.status in (
-            "ESCROWED_LOCKED",
-            "READY_FOR_PICKUP",
+        # m1: align dispute action with orders.py (includes DISPUTED pool & checks payout_status)
+        if (
+            any(o.status == "PAID_IN_ESCROW" for o in my_orders)
+            and pool.status in ("ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED")
+            and pool.payout_status in ("NONE", "FAILED_RETRYABLE")
         ):
             actions["can_report_dispute"] = True
         if any(can_rate_order(o, pool.status, o.rating is not None) for o in my_orders):
@@ -231,7 +231,7 @@ async def compute_pool_allowed_actions(
             actions["can_trigger_payout"] = True
 
     if is_admin:
-        if pool.status == "FUNDING":
+        if pool.status == "FUNDING" and pool.payout_status in ("NONE", "FAILED_RETRYABLE"):
             actions["can_simulate_expiry"] = True
         if (
             pool.status == "READY_FOR_PICKUP"
@@ -330,10 +330,13 @@ async def serialize_slot_order(
     )
     already_rated = rating_res.scalar_one_or_none() is not None
     pool_status = pool.status if pool else "UNKNOWN"
+    pool_payout_status = pool.payout_status if pool else "NONE"
 
-    can_dispute = order.status == "PAID_IN_ESCROW" and pool_status in (
-        "ESCROWED_LOCKED",
-        "READY_FOR_PICKUP",
+    # m1: aligned with orders.py dispute check
+    can_dispute = (
+        order.status == "PAID_IN_ESCROW"
+        and pool_status in ("ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED")
+        and pool_payout_status in ("NONE", "FAILED_RETRYABLE")
     )
     can_rate = can_rate_order(order, pool_status, already_rated)
 
@@ -362,39 +365,44 @@ async def serialize_slot_order(
     }
 
 
+def _dialect_insert(db: AsyncSession, model: Any) -> Any:
+    if db.bind and db.bind.dialect.name == "postgresql":
+        return pg_insert(model)
+    return sqlite_insert(model)
+
+
 async def add_banned_identifier(
     db: AsyncSession, identifier_type: str, identifier_value: str, reason: str
-) -> None:
-    """Idempotently record a banned identifier (anti-alt-account blacklist)."""
+) -> bool:
+    """Race-safe ON CONFLICT DO NOTHING blacklist insert (M2)."""
     cleaned = (identifier_value or "").strip().lower()
     if not cleaned:
-        return
-    existing = await db.execute(
-        select(BannedIdentifier).where(
-            BannedIdentifier.identifier_type == identifier_type,
-            BannedIdentifier.identifier_value == cleaned,
+        return False
+    stmt = (
+        _dialect_insert(db, BannedIdentifier)
+        .values(
+            id=new_id(),
+            identifier_type=identifier_type,
+            identifier_value=cleaned,
+            reason=reason,
+            created_at=datetime.now(timezone.utc),
         )
+        .on_conflict_do_nothing(index_elements=["identifier_type", "identifier_value"])
     )
-    if existing.scalar_one_or_none() is None:
-        db.add(
-            BannedIdentifier(
-                identifier_type=identifier_type,
-                identifier_value=cleaned,
-                reason=reason,
-            )
-        )
+    res = await db.execute(stmt)
+    return int(res.rowcount or 0) == 1
 
 
 async def ban_supplier_and_blacklist(
     db: AsyncSession, supplier: Supplier, reason: str
 ) -> None:
-    """Permanently ban supplier & blacklist bank account, phone, email, and matric."""
+    """Permanently ban supplier & blacklist bank account, normalized phone (M5), email, and matric."""
     supplier.status = "BANNED"
     user = await db.get(User, supplier.user_id)
 
     bank_key = f"{supplier.bank_code.strip()}:{supplier.account_number.strip()}"
     await add_banned_identifier(db, "BANK_ACCOUNT", bank_key, reason)
-    await add_banned_identifier(db, "PHONE", supplier.whatsapp_phone, reason)
+    await add_banned_identifier(db, "PHONE", normalize_ng_phone(supplier.whatsapp_phone), reason)
     if user is not None:
         await add_banned_identifier(db, "EMAIL", user.email, reason)
         if user.matric_no:
@@ -411,23 +419,25 @@ async def record_ledger_event_idempotent(
     external_ref: str,
     idempotency_key: str,
     metadata: dict[str, Any] | None = None,
-) -> None:
-    """Insert ledger event ignoring duplicate idempotency keys safely."""
-    existing = await db.execute(
-        select(EscrowLedgerEvent.id).where(EscrowLedgerEvent.idempotency_key == idempotency_key)
-    )
-    if existing.scalar_one_or_none() is None:
-        db.add(
-            EscrowLedgerEvent(
-                supply_pool_id=supply_pool_id,
-                slot_order_id=slot_order_id,
-                event_type=event_type,
-                amount_kobo=amount_kobo,
-                external_ref=external_ref,
-                idempotency_key=idempotency_key,
-                metadata_json=metadata or {},
-            )
+) -> bool:
+    """Race-safe ON CONFLICT DO NOTHING ledger insert returning True iff newly inserted (M1, M2)."""
+    stmt = (
+        _dialect_insert(db, EscrowLedgerEvent)
+        .values(
+            id=new_id(),
+            supply_pool_id=supply_pool_id,
+            slot_order_id=slot_order_id,
+            event_type=event_type,
+            amount_kobo=amount_kobo,
+            external_ref=external_ref,
+            idempotency_key=idempotency_key,
+            metadata_json=metadata or {},
+            created_at=datetime.now(timezone.utc),
         )
+        .on_conflict_do_nothing(index_elements=["idempotency_key"])
+    )
+    res = await db.execute(stmt)
+    return int(res.rowcount or 0) == 1
 
 
 async def orchestrate_pool_payout(
@@ -436,9 +446,26 @@ async def orchestrate_pool_payout(
     pool_id: str,
     actor: AuthenticatedActor,
 ) -> dict[str, Any]:
-    """Shared payout orchestration used by Admin resolve-dispute AND payments router (F9)."""
+    """Shared payout orchestration with B5 4xx lock release and 5xx/timeout lock preservation."""
     instruction = await domain_port.prepare_pool_payout(pool_id, actor)
-    transfer_res = await novac.initiate_transfer(instruction)
+    try:
+        transfer_res = await novac.initiate_transfer(instruction)
+    except NovacApiError as exc:
+        # B5: Definitive 4xx rejection releases lock to FAILED_RETRYABLE;
+        # ambiguous timeouts / 5xx keep IN_PROGRESS lock to prevent double payout.
+        if 400 <= exc.status_code < 500:
+            await domain_port.record_payout_result(
+                pool_id,
+                TransferResult(
+                    payout_reference=instruction.payout_reference,
+                    success=False,
+                    simulated_sandbox_fallback=False,
+                    provider_status="rejected",
+                    message=exc.message,
+                    raw_payload={},
+                ),
+            )
+        raise
     return await domain_port.record_payout_result(pool_id, transfer_res)
 
 

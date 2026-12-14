@@ -6,12 +6,13 @@ import re
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.deps import get_current_actor, get_db, get_novac
 from backend.errors import AppError, ok_response
 from backend.models import BannedIdentifier, SlotOrder, Supplier, SupplyPool, User
-from backend.schemas import ApplySupplierRequest
+from backend.schemas import ApplySupplierRequest, normalize_ng_phone
 from backend.services.escrow import build_supplier_summary, serialize_supply_pool
 from payments.contracts import AuthenticatedActor, NovacGatewayPort
 from payments.exceptions import NovacApiError
@@ -112,7 +113,10 @@ async def apply_as_supplier(
     db: AsyncSession = Depends(get_db),
     novac: NovacGatewayPort = Depends(get_novac),
 ):
-    """Onboard a Campus Vendor or OAU Student Vendor with live Novac Bank Verification + blacklist check."""
+    """Onboard a Campus Vendor or OAU Student Vendor with live Novac Bank Verification + blacklist check (M5)."""
+    if actor.role == "ADMIN":
+        raise AppError("FORBIDDEN", "Admin accounts cannot apply as suppliers.", status_code=403)
+
     existing_res = await db.execute(select(Supplier).where(Supplier.user_id == actor.user_id))
     if existing_res.scalar_one_or_none() is not None:
         raise AppError(
@@ -125,27 +129,37 @@ async def apply_as_supplier(
     if user is None:
         raise AppError("UNAUTHORIZED", "User not found.", status_code=401)
 
-    matric_clean = (req.matric_no or user.matric_no or "").strip().upper() or None
+    # M5: Prevent STUDENT_VENDOR matric spoofing & enforce verified student identity
+    user_matric = (user.matric_no or "").strip().upper() or None
+    req_matric = (req.matric_no or "").strip().upper() or None
     if req.supplier_type == "STUDENT_VENDOR":
-        if not matric_clean or not _OAU_MATRIC_RE.fullmatch(matric_clean):
+        if user.role != "STUDENT" or not user.is_verified or not user_matric or not _OAU_MATRIC_RE.fullmatch(user_matric):
+            raise AppError(
+                "FORBIDDEN",
+                "Student vendor applications require a verified OAU student account with a valid matric number.",
+                status_code=403,
+            )
+        if req_matric and req_matric != user_matric:
             raise AppError(
                 "INVALID_MATRIC_FORMAT",
-                "Student vendors must have a valid OAU matric number (e.g. CSC/2023/045).",
+                "Submitted matric number must match your verified student account.",
                 status_code=400,
             )
 
+    normalized_phone = normalize_ng_phone(req.whatsapp_phone)
     bank_key = f"{req.bank_code.strip()}:{req.account_number.strip()}".lower()
-    phone_key = req.whatsapp_phone.strip().lower()
     email_key = user.email.strip().lower()
 
-    # Check anti-alt-account blacklist (bank account, phone, email, matric)
+    # Check anti-alt-account blacklist (bank account, normalized phone, email, own matric)
     checks = [
         ("BANK_ACCOUNT", bank_key),
-        ("PHONE", phone_key),
+        ("PHONE", normalized_phone),
         ("EMAIL", email_key),
     ]
-    if matric_clean:
-        checks.append(("MATRIC", matric_clean.lower()))
+    if user_matric:
+        checks.append(("MATRIC", user_matric.lower()))
+    if req_matric and req_matric != user_matric:
+        checks.append(("MATRIC", req_matric.lower()))
 
     for id_type, id_val in checks:
         ban_res = await db.execute(
@@ -173,7 +187,7 @@ async def apply_as_supplier(
         user_id=user.id,
         supplier_type=req.supplier_type,
         business_name=req.business_name.strip(),
-        whatsapp_phone=req.whatsapp_phone.strip(),
+        whatsapp_phone=normalized_phone,
         campus_landmark=req.campus_landmark.strip(),
         bank_code=verified_bank.bank_code,
         bank_name=req.bank_name.strip(),
@@ -183,7 +197,15 @@ async def apply_as_supplier(
         strikes_count=0,
     )
     db.add(supplier)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise AppError(
+            "FORBIDDEN",
+            "Your account already has a supplier profile submitted.",
+            status_code=409,
+        ) from exc
     await db.refresh(supplier)
 
     summary = await build_supplier_summary(db, supplier, include_details=False)

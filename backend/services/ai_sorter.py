@@ -1,12 +1,4 @@
-"""Deterministic-first OAU AI Auto-Sorter with 2.5s Gemini Flash JSON wrapper.
-
-Always works with 0 latency failures:
-1. Fast deterministic OAU keyword/synonym normalizer maps campus staples into canonical
-   `(category, normalized_item_key, display_title)`.
-2. If `GEMINI_API_KEY` is configured, attempts a structured JSON Gemini Flash call with
-   a strict `AI_SORTER_TIMEOUT_SECONDS` (2.5s) timeout and validates output strictly
-   against the 5 canonical categories — falling back silently to deterministic on any failure.
-"""
+"""Deterministic-first OAU AI Auto-Sorter with word-boundary matching (M3) & 2.5s Gemini header auth (m6)."""
 
 from __future__ import annotations
 
@@ -75,7 +67,7 @@ _STOPWORDS = frozenset(
 )
 
 # (keywords, canonical_key, canonical_category, display_title)
-_OAU_CATALOG_RULES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
+_RAW_CATALOG_RULES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
     (
         ("rice", "mama gold", "caprice", "ofada", "basmati", "royal stallion"),
         "rice_50kg_bag",
@@ -95,7 +87,7 @@ _OAU_CATALOG_RULES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
         "Indomie Super Pack Cartons",
     ),
     (
-        ("egg", "eggs", "crate", "crates"),
+        ("egg", "eggs", "egg crate", "egg crates", "crate of eggs", "crates of eggs"),
         "eggs_crate_jumbo",
         "Foodstuffs & Groceries",
         "Farm-Fresh Jumbo Egg Crates",
@@ -125,49 +117,49 @@ _OAU_CATALOG_RULES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
         "Semovita / Flour Bulk Pack",
     ),
     (
-        ("lab coat", "labcoat", "laboratory coat", "ward coat"),
+        ("lab coat", "lab coats", "labcoat", "labcoats", "laboratory coat", "ward coat"),
         "lab_coat_white",
         "Academics & Lab Gear",
         "OAU White Cotton Lab Coats",
     ),
     (
-        ("drawing board", "t-square", "tsquare", "mee 201", "drafting"),
+        ("drawing board", "drawing boards", "t-square", "tsquare", "mee 201", "drafting"),
         "engineering_drawing_board",
         "Academics & Lab Gear",
         "Engineering Drawing Board + T-Square",
     ),
     (
-        ("past question", "past questions", "handout", "pq", "textbook", "textbooks", "manual"),
+        ("past question", "past questions", "handout", "handouts", "pq", "textbook", "textbooks", "manual"),
         "past_questions_pack",
         "Academics & Lab Gear",
         "OAU Textbooks & Past Questions Pack",
     ),
     (
-        ("calculator", "casio", "fx-991", "scientific calculator"),
+        ("calculator", "calculators", "casio", "fx-991", "scientific calculator"),
         "scientific_calculator_casio",
         "Academics & Lab Gear",
         "Casio Scientific Calculators (Bulk)",
     ),
     (
-        ("stethoscope", "dissecting kit", "goggles", "safety boot", "coverall"),
+        ("stethoscope", "dissecting kit", "goggles", "safety boot", "safety boots", "coverall"),
         "clinical_lab_kit",
         "Academics & Lab Gear",
         "Clinical & Engineering Lab Kit",
     ),
     (
-        ("gas", "cooking gas", "cylinder", "lpg", "refill"),
+        ("cooking gas", "gas refill", "gas cylinder", "cylinder", "lpg", "gas"),
         "cooking_gas_refill",
         "Hostel & Utilities",
         "12.5kg Cooking Gas Bulk Refill",
     ),
     (
-        ("mattress", "mouka", "vitafoam", "pillow", "bedsheet", "mosquito net"),
+        ("mattress", "mouka", "vitafoam", "pillow", "pillows", "bedsheet", "bedsheets", "mosquito net"),
         "hostel_bedding_pack",
         "Hostel & Utilities",
         "Hostel Mattress & Bedding Bundle",
     ),
     (
-        ("bucket", "kettle", "electric jug", "extension", "power strip", "hot plate", "lamp", "rechargeable"),
+        ("bucket", "kettle", "electric jug", "extension", "power strip", "hot plate", "lamp", "rechargeable", "fan"),
         "hostel_appliance_pack",
         "Hostel & Utilities",
         "Hostel Power & Appliance Bulk Deal",
@@ -179,28 +171,70 @@ _OAU_CATALOG_RULES: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
         "OAU -> Lagos Exam-Break Charter Bus",
     ),
     (
-        ("ibadan", "iwo road", "challenge", "ui"),
+        ("ibadan", "iwo road", "challenge", "ui ibadan"),
         "bus_oau_ibadan",
         "Exam-Break Transport",
         "OAU -> Ibadan Exam-Break Charter Bus",
     ),
     (
-        ("abuja", "abeokuta", "akure", "ilorin", "bus", "shuttle", "charter", "transport", "ride"),
+        ("abuja", "abeokuta", "akure", "ilorin", "bus", "buses", "shuttle", "charter", "transport", "ride"),
         "bus_oau_interstate",
         "Exam-Break Transport",
         "OAU Interstate Exam-Break Charter",
     ),
     (
-        ("power bank", "powerbank", "oraimo", "earbud", "charger", "flash drive", "usb"),
+        ("power bank", "power banks", "powerbank", "oraimo", "earbud", "earbuds", "charger", "flash drive", "usb"),
         "campus_powerbank_tech",
         "Essentials",
         "Oraimo Power Bank & Tech Bundle",
     ),
     (
-        ("detergent", "soap", "toiletries", "toothpaste", "roll on", "perfume", "water", "dispenser"),
+        ("detergent", "soap", "liquid soap", "toiletries", "toothpaste", "roll on", "perfume", "dispenser"),
         "hostel_toiletries_pack",
         "Essentials",
         "Campus Toiletries & Essentials Pack",
+    ),
+)
+
+# M3: Precompiled word-boundary regexes eliminate substring false positives ("rice" != "price", "ui" != "liquid")
+_COMPILED_CATALOG_RULES: tuple[tuple[re.Pattern[str], str, str, str], ...] = tuple(
+    (
+        re.compile(r"\b(?:" + "|".join(re.escape(k) for k in kws) + r")\b", re.IGNORECASE),
+        item_key,
+        category,
+        display_title,
+    )
+    for kws, item_key, category, display_title in _RAW_CATALOG_RULES
+)
+
+_FALLBACK_CATEGORY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"\b(?:food|foodstuff|foodstuffs|milk|milo|sugar|bread|biscuit|biscuits|fruit|fruits|flour|yam|tomato|tomatoes|oil|provisions|snacks|cereal)\b",
+            re.IGNORECASE,
+        ),
+        "Foodstuffs & Groceries",
+    ),
+    (
+        re.compile(
+            r"\b(?:book|books|course|exam|exams|lab|faculty|dept|department|print|printing|pen|pens|notebook|notebooks)\b",
+            re.IGNORECASE,
+        ),
+        "Academics & Lab Gear",
+    ),
+    (
+        re.compile(
+            r"\b(?:room|hostel|fan|fans|light|lights|bulb|bulbs|solar|inverter|water|dispenser)\b",
+            re.IGNORECASE,
+        ),
+        "Hostel & Utilities",
+    ),
+    (
+        re.compile(
+            r"\b(?:trip|travel|park|car|sienna|hiace|ticket|tickets)\b",
+            re.IGNORECASE,
+        ),
+        "Exam-Break Transport",
     ),
 )
 
@@ -222,31 +256,23 @@ def _slugify_key(text: str) -> str:
 
 
 def deterministic_sort(raw_text: str) -> SortResult:
-    """Fast, zero-network OAU staple classifier & key normalizer."""
+    """Fast, zero-network word-boundary OAU staple classifier & key normalizer (M3)."""
     cleaned = " ".join((raw_text or "").strip().split())
-    lowered = cleaned.lower()
 
-    for keywords, item_key, category, display_title in _OAU_CATALOG_RULES:
-        for kw in keywords:
-            if kw in lowered:
-                return SortResult(
-                    category=category,
-                    normalized_item_key=item_key,
-                    display_title=display_title,
-                    ai_source="FALLBACK",
-                )
+    for pattern, item_key, category, display_title in _COMPILED_CATALOG_RULES:
+        if pattern.search(cleaned):
+            return SortResult(
+                category=category,
+                normalized_item_key=item_key,
+                display_title=display_title,
+                ai_source="FALLBACK",
+            )
 
-    # Heuristic category fallback for unknown campus items
-    if any(w in lowered for w in ("food", "milk", "milo", "sugar", "bread", "flour", "yam", "tomato", "oil")):
-        cat = "Foodstuffs & Groceries"
-    elif any(w in lowered for w in ("book", "course", "exam", "lab", "faculty", "dept", "print", "pen")):
-        cat = "Academics & Lab Gear"
-    elif any(w in lowered for w in ("room", "hostel", "fan", "light", "bulb", "solar", "inverter", "water")):
-        cat = "Hostel & Utilities"
-    elif any(w in lowered for w in ("trip", "travel", "park", "car", "sienna", "hiace", "ticket")):
-        cat = "Exam-Break Transport"
-    else:
-        cat = "Essentials"
+    cat = "Essentials"
+    for pattern, fallback_cat in _FALLBACK_CATEGORY_PATTERNS:
+        if pattern.search(cleaned):
+            cat = fallback_cat
+            break
 
     key = _slugify_key(cleaned)
     title_clean = cleaned[:80].strip().capitalize() if cleaned else "OAU Campus Bulk Item"
@@ -273,9 +299,10 @@ async def _call_gemini(raw_text: str, settings: Settings) -> SortResult | None:
         f"Item text: {raw_text!r}\n"
         'Return ONLY JSON: {"category": "...", "normalized_item_key": "...", "display_title": "..."}'
     )
+    # m6: Pass Gemini API key via x-goog-api-key header instead of URL query string
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.GEMINI_MODEL}:generateContent?key={api_key}"
+        f"{settings.GEMINI_MODEL}:generateContent"
     )
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
@@ -286,7 +313,11 @@ async def _call_gemini(raw_text: str, settings: Settings) -> SortResult | None:
     }
 
     async with httpx.AsyncClient(timeout=settings.AI_SORTER_TIMEOUT_SECONDS) as client:
-        resp = await client.post(url, json=payload)
+        resp = await client.post(
+            url,
+            headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+            json=payload,
+        )
         resp.raise_for_status()
         body = resp.json()
 

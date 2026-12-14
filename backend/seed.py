@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_DNS, uuid5
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import (
@@ -49,7 +50,11 @@ POOL_LIVE_MICRO_ID = det_id("pool.pastq.micro.01")
 
 
 async def seed_database(session: AsyncSession) -> None:
-    """Populate realistic OAU campus data idempotently (safe to run on every boot)."""
+    """Populate realistic OAU campus data idempotently (safe under concurrent Render boot — M6)."""
+    # Serialize concurrent container startups on Postgres via transaction-scoped advisory lock
+    if session.bind and session.bind.dialect.name == "postgresql":
+        await session.execute(text("SELECT pg_advisory_xact_lock(902104210)"))
+
     now = datetime.now(timezone.utc)
 
     # 1. Users (3 Judge Sandbox personas + supporting OAU students/suppliers)
@@ -420,6 +425,69 @@ async def seed_database(session: AsyncSession) -> None:
             hold_expires_at=now - timedelta(days=2),
             paid_at=now - timedelta(days=2),
         ),
+        # M6: Matching SlotOrders so POOL_DISPUTED_EGGS_ID accounting sums to exact paid_slots=5 (2 confirmed + 2 paid + 1 disputed)
+        SlotOrder(
+            id=det_id("order.chinedu.eggs.confirmed.04"),
+            supply_pool_id=POOL_DISPUTED_EGGS_ID,
+            student_id=SANDBOX_STUDENT_2_ID,
+            quantity=2,
+            unit_price_kobo=490_000,
+            fee_kobo=compute_fee_kobo(490_000, 2),
+            total_paid_kobo=(490_000 * 2) + compute_fee_kobo(490_000, 2),
+            novac_reference="OAU-EGGS-2B3C4D5E6F",
+            novac_transaction_id="SEED-TXN-EGGS-02",
+            status="CONFIRMED_RECEIVED",
+            pickup_code="OAU-8C3D",
+            hold_expires_at=now - timedelta(days=2),
+            paid_at=now - timedelta(days=2),
+            confirmed_at=now - timedelta(days=1),
+        ),
+        SlotOrder(
+            id=det_id("order.daniel.eggs.escrow.05"),
+            supply_pool_id=POOL_DISPUTED_EGGS_ID,
+            student_id=SANDBOX_SUPPLIER_2_USER_ID,
+            quantity=2,
+            unit_price_kobo=490_000,
+            fee_kobo=compute_fee_kobo(490_000, 2),
+            total_paid_kobo=(490_000 * 2) + compute_fee_kobo(490_000, 2),
+            novac_reference="OAU-EGGS-9F8E7D6C5B",
+            novac_transaction_id="SEED-TXN-EGGS-03",
+            status="PAID_IN_ESCROW",
+            pickup_code="OAU-6F7G",
+            hold_expires_at=now - timedelta(days=2),
+            paid_at=now - timedelta(days=2),
+        ),
+        # M6: Matching SlotOrders so POOL_BUS_ID accounting sums to exact paid_slots=9 (refundable on process-expiry!)
+        SlotOrder(
+            id=det_id("order.chinedu.bus.01"),
+            supply_pool_id=POOL_BUS_ID,
+            student_id=SANDBOX_STUDENT_2_ID,
+            quantity=5,
+            unit_price_kobo=850_000,
+            fee_kobo=compute_fee_kobo(850_000, 5),
+            total_paid_kobo=(850_000 * 5) + compute_fee_kobo(850_000, 5),
+            novac_reference="OAU-BUS1-3A4B5C6D7E",
+            novac_transaction_id="SEED-TXN-BUS-01",
+            status="PAID_IN_ESCROW",
+            pickup_code="OAU-5B9C",
+            hold_expires_at=now - timedelta(hours=6),
+            paid_at=now - timedelta(hours=6),
+        ),
+        SlotOrder(
+            id=det_id("order.daniel.bus.02"),
+            supply_pool_id=POOL_BUS_ID,
+            student_id=SANDBOX_SUPPLIER_2_USER_ID,
+            quantity=4,
+            unit_price_kobo=850_000,
+            fee_kobo=compute_fee_kobo(850_000, 4),
+            total_paid_kobo=(850_000 * 4) + compute_fee_kobo(850_000, 4),
+            novac_reference="OAU-BUS1-8E7D6C5B4A",
+            novac_transaction_id="SEED-TXN-BUS-02",
+            status="PAID_IN_ESCROW",
+            pickup_code="OAU-7D2E",
+            hold_expires_at=now - timedelta(hours=5),
+            paid_at=now - timedelta(hours=5),
+        ),
         SlotOrder(
             id=det_id("order.chinedu.rice.01"),
             supply_pool_id=POOL_RICE_ID,
@@ -605,4 +673,7 @@ async def seed_database(session: AsyncSession) -> None:
         if existing_ev is None:
             session.add(ev)
 
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()

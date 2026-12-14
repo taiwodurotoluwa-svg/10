@@ -20,6 +20,7 @@ from backend.routers import admin, auth, demand_pools, orders, suppliers, supply
 from backend.seed import seed_database
 from backend.services.payment_bridge import SQLAlchemyPaymentBridge
 from payments.contracts import NovacGatewayPort
+from payments.exceptions import NovacApiError
 from payments.mock_novac import MockNovacClient
 from payments.novac_client import NovacClient
 from payments.router import create_payments_router
@@ -55,6 +56,18 @@ def create_app(
     auto_seed: bool | None = None,
 ) -> FastAPI:
     cfg = settings or get_settings()
+
+    # m6: Production deployment safety guards
+    if cfg.APP_ENV.strip().lower() == "production":
+        if cfg.JWT_SECRET.startswith("dev-only") or len(cfg.JWT_SECRET.strip()) < 24:
+            raise RuntimeError(
+                "Refusing to start in production with default/weak JWT_SECRET. Set a strong JWT_SECRET env var."
+            )
+        if cfg.DATABASE_URL.strip().lower().startswith("sqlite"):
+            logger.critical(
+                "APP_ENV=production is running with an ephemeral SQLite DATABASE_URL! "
+                "Configure Neon/Supabase PostgreSQL DATABASE_URL."
+            )
 
     if engine_override is not None:
         engine, session_factory = engine_override
@@ -109,6 +122,10 @@ def create_app(
     @app.exception_handler(AppError)
     async def _handle_app_error(_request: Request, exc: AppError) -> JSONResponse:
         return error_response(exc.code, exc.message, status_code=exc.status_code)
+
+    @app.exception_handler(NovacApiError)
+    async def _handle_novac_error(_request: Request, exc: NovacApiError) -> JSONResponse:
+        return error_response("NOVAC_API_ERROR", exc.message, status_code=exc.status_code)
 
     @app.exception_handler(HTTPException)
     async def _handle_http_exc(_request: Request, exc: HTTPException) -> JSONResponse:

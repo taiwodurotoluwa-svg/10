@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.deps import get_current_actor, get_db
@@ -58,10 +59,13 @@ async def report_order_dispute(
     pool = await db.get(SupplyPool, order.supply_pool_id)
     if pool is None:
         raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
-    if pool.status not in ("ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED"):
+    # B4: Reject dispute if payout is already IN_PROGRESS or SUCCEEDED
+    if pool.status not in ("ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED") or (
+        pool.payout_status not in ("NONE", "FAILED_RETRYABLE")
+    ):
         raise AppError(
             "FORBIDDEN",
-            f"Pool in status {pool.status} cannot be disputed.",
+            f"Pool in status {pool.status} (payout {pool.payout_status}) cannot be disputed.",
             status_code=409,
         )
 
@@ -73,15 +77,26 @@ async def report_order_dispute(
     if int(upd.rowcount or 0) == 0:
         raise AppError("FORBIDDEN", "Order is no longer eligible for dispute.", status_code=409)
 
-    # F14: increment disputed_slots by order.quantity and freeze pool status to DISPUTED
-    await db.execute(
+    # B4 + F14: Atomic conditional pool freeze (cannot revert SETTLED or IN_PROGRESS payout!)
+    pool_upd = await db.execute(
         update(SupplyPool)
-        .where(SupplyPool.id == pool.id)
+        .where(
+            SupplyPool.id == pool.id,
+            SupplyPool.status.in_(("ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED")),
+            SupplyPool.payout_status.in_(("NONE", "FAILED_RETRYABLE")),
+        )
         .values(
             status="DISPUTED",
             disputed_slots=SupplyPool.disputed_slots + order.quantity,
         )
     )
+    if int(pool_upd.rowcount or 0) == 0:
+        await db.rollback()
+        raise AppError(
+            "FORBIDDEN",
+            "Pool payout is already in progress or settled.",
+            status_code=409,
+        )
     await record_ledger_event_idempotent(
         db,
         supply_pool_id=pool.id,
@@ -137,7 +152,15 @@ async def rate_supplier_for_order(
         comment=req.comment.strip(),
     )
     db.add(rating)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise AppError(
+            "RATING_NOT_ALLOWED",
+            "A rating has already been submitted for this order.",
+            status_code=409,
+        ) from exc
     await db.refresh(rating)
 
     avg_res = await db.execute(

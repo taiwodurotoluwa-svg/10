@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import Settings, get_settings
 from backend.deps import get_db, require_student_buyer
 from backend.errors import ok_response
-from backend.models import DemandPool, DemandRequest, SupplyPool
+from backend.models import DemandPool, DemandRequest, SupplyPool, new_id
 from backend.schemas import CreateDemandRequest
 from backend.services.ai_sorter import sort_campus_item
 from payments.contracts import AuthenticatedActor
@@ -68,12 +70,13 @@ async def submit_demand_request(
     """Upload a student item wishlist (zero location fields) -> AI auto-sorts & cross-matches!"""
     sorted_item = await sort_campus_item(req.raw_item_text, settings)
 
-    # Atomic upsert of open DemandPool (Postgres partial unique index ON CONFLICT)
+    # B1: Use literal text("status = 'OPEN'") so Postgres matches partial unique index uq_demand_pools_open_item_key!
     is_postgres = bool(db.bind and db.bind.dialect.name == "postgresql")
     if is_postgres:
         stmt = (
             pg_insert(DemandPool)
             .values(
+                id=new_id(),
                 normalized_item_key=sorted_item.normalized_item_key,
                 category=sorted_item.category,
                 display_title=sorted_item.display_title,
@@ -83,7 +86,7 @@ async def submit_demand_request(
             )
             .on_conflict_do_update(
                 index_elements=["normalized_item_key"],
-                index_where=(DemandPool.status == "OPEN"),
+                index_where=text("status = 'OPEN'"),
                 set_={
                     "request_count": DemandPool.request_count + 1,
                     "avg_target_price_kobo": (
@@ -138,13 +141,15 @@ async def submit_demand_request(
     await db.refresh(demand_pool)
     await db.refresh(demand_req)
 
-    # Instant cross-match against open FUNDING Supply Pools!
+    # Instant cross-match against active non-expired FUNDING/ESCROWED Supply Pools (m3)
+    now = datetime.now(timezone.utc)
     match_res = await db.execute(
         select(SupplyPool)
         .where(
             SupplyPool.normalized_item_key == sorted_item.normalized_item_key,
             SupplyPool.status.in_(("FUNDING", "ESCROWED_LOCKED")),
             SupplyPool.paid_slots < SupplyPool.max_slots,
+            SupplyPool.funding_deadline > now,
         )
         .order_by(SupplyPool.slot_price_kobo.asc())
         .limit(5)

@@ -28,12 +28,16 @@ from backend.database import create_engine_and_sessionmaker, init_db, sanitize_d
 from backend.main import create_app
 from backend.models import SlotOrder, SupplyPool
 from backend.seed import (
+    POOL_BUS_ID,
     POOL_DISPUTED_EGGS_ID,
     POOL_LABCOAT_ID,
     POOL_RICE_ID,
     SUPPLIER_PENDING_ID,
+    det_id,
     seed_database,
 )
+from backend.services.ai_sorter import deterministic_sort
+from payments.exceptions import NovacApiError
 from payments.mock_novac import MockNovacClient
 
 
@@ -76,16 +80,66 @@ async def _sandbox_headers(client: httpx.AsyncClient, role: str) -> dict[str, st
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_f7_database_url_sanitization():
+def test_f7_and_m10_database_url_sanitization():
     neon_url = (
-        "postgresql://user:pass@ep-cool-host.us-east-2.aws.neon.tech/neondb"
-        "?sslmode=require&channel_binding=require"
+        "postgresql://user:pass@ep-cool-host.us-east-2.aws.neon.tech:6543/neondb"
+        "?sslmode=require&channel_binding=require&pgbouncer=true&sslrootcert=system&connection_limit=10"
     )
     clean_url, connect_args = sanitize_database_url(neon_url)
     assert clean_url.startswith("postgresql+asyncpg://")
-    assert "sslmode" not in clean_url
-    assert "channel_binding" not in clean_url
+    for forbidden in ("sslmode", "channel_binding", "pgbouncer", "sslrootcert", "connection_limit"):
+        assert forbidden not in clean_url
     assert connect_args.get("ssl") == "require"
+    assert connect_args.get("statement_cache_size") == 0
+
+
+def test_b1_postgres_partial_index_on_conflict_literal():
+    """B1: Ensure Postgres ON CONFLICT compiles literal WHERE status = 'OPEN' (not a bind param)."""
+    from sqlalchemy import text
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from backend.models import DemandPool
+
+    stmt = (
+        pg_insert(DemandPool)
+        .values(
+            id="id-1",
+            normalized_item_key="rice_50kg_bag",
+            category="Foodstuffs & Groceries",
+            display_title="50kg Rice Bulk Split",
+            request_count=1,
+            avg_target_price_kobo=1_200_000,
+            status="OPEN",
+        )
+        .on_conflict_do_update(
+            index_elements=["normalized_item_key"],
+            index_where=text("status = 'OPEN'"),
+            set_={"request_count": DemandPool.request_count + 1},
+        )
+    )
+    compiled_sql = str(stmt.compile(dialect=postgresql.dialect()))
+    assert "ON CONFLICT (normalized_item_key) WHERE status = 'OPEN' DO UPDATE" in compiled_sql
+
+
+def test_m3_ai_sorter_word_boundaries():
+    """M3: Substring traps must not misclassify campus items."""
+    r1 = deterministic_sort("cheap rechargeable fan good price")
+    assert r1.normalized_item_key != "rice_50kg_bag"
+    assert r1.category == "Hostel & Utilities"
+
+    r2 = deterministic_sort("liquid soap for hostel bathroom")
+    assert r2.normalized_item_key != "bus_oau_ibadan"
+    assert r2.category == "Essentials"
+
+    r3 = deterministic_sort("biscuit carton bulk pack")
+    assert r3.normalized_item_key != "bus_oau_ibadan"
+    assert r3.category == "Foodstuffs & Groceries"
+
+    r4 = deterministic_sort("black cotton leggings")
+    assert r4.normalized_item_key != "eggs_crate_jumbo"
+
+    r5 = deterministic_sort("water dispenser bottle")
+    assert r5.category != "Academics & Lab Gear"
 
 
 @pytest.mark.asyncio
@@ -431,7 +485,7 @@ async def test_blocker2_late_overbook_triggers_auto_refund(test_env):
         )
         await s.commit()
 
-    # Second checkout reserves & pays the sole slot
+    # Second checkout expires init1 to EXPIRED_UNPAID and reserves + pays the sole slot
     init2 = (
         await client.post(
             "/api/payments/initiate",
@@ -443,15 +497,8 @@ async def test_blocker2_late_overbook_triggers_auto_refund(test_env):
     assert v2.status_code == 200
     assert v2.json()["data"]["status"] == "PAID_IN_ESCROW"
 
-    # Re-open init1 to PENDING_PAYMENT to simulate late webhook/verify arriving after pool filled
-    async with session_factory() as s:
-        await s.execute(
-            update(SlotOrder)
-            .where(SlotOrder.novac_reference == init1["novac_reference"])
-            .values(status="PENDING_PAYMENT")
-        )
-        await s.commit()
-
+    # B2: NO manual DB hack! init1 is genuinely EXPIRED_UNPAID in DB when late Novac verify arrives,
+    # and mark_payment_verified MUST claim it and trigger automatic Novac refund!
     v1 = await client.get(f"/api/payments/verify/{init1['novac_reference']}", headers=student_h)
     assert v1.status_code == 200
     assert v1.json()["data"]["status"] == "REFUNDED"
@@ -711,4 +758,209 @@ async def test_f3_admin_dispute_release_and_f5_ten_wrong_codes_lock(test_env):
         else:
             assert res.status_code == 423
             assert res.json()["error"]["code"] == "PICKUP_CODE_LOCKED"
+
+
+@pytest.mark.asyncio
+async def test_b3_b4_b5_full_principal_payout_dispute_race_and_4xx_lock_release(test_env):
+    client, novac, session_factory = test_env
+    admin_h = await _sandbox_headers(client, "ADMIN")
+    student_h = await _sandbox_headers(client, "STUDENT")
+
+    # B3: Seeded Lab Coats pool has 3/4 confirmed (75% >= 70%) -> single-tranche pays FULL 4-slot principal!
+    p_res = await client.post(f"/api/payments/pools/{POOL_LABCOAT_ID}/release", headers=admin_h)
+    assert p_res.status_code == 200, p_res.text
+    p_data = p_res.json()["data"]
+    assert p_data["pool_status"] == "SETTLED"
+    assert p_data["payout_amount_kobo"] == 4 * 520_000  # 2,080,000 kobo (not 1,560,000!)
+    pool_after = (await client.get(f"/api/supply-pools/{POOL_LABCOAT_ID}", headers=admin_h)).json()["data"]
+    assert pool_after["confirmed_slots"] == 4
+
+    # B4: While payout_status == IN_PROGRESS, BOTH buyer dispute AND Admin refund MUST be rejected (409)!
+    async with session_factory() as s:
+        await s.execute(
+            update(SupplyPool)
+            .where(SupplyPool.id == POOL_DISPUTED_EGGS_ID)
+            .values(payout_status="IN_PROGRESS")
+        )
+        await s.commit()
+
+    ref_blocked = await client.post(
+        f"/api/payments/pools/{POOL_DISPUTED_EGGS_ID}/refund-all",
+        headers=admin_h,
+        json={"reason": "Attempt refund during IN_PROGRESS transfer"},
+    )
+    assert ref_blocked.status_code == 409
+
+    # Reset payout_status to NONE and verify B5: Novac 4xx exception releases lock to FAILED_RETRYABLE!
+    async with session_factory() as s:
+        await s.execute(
+            update(SupplyPool)
+            .where(SupplyPool.id == POOL_DISPUTED_EGGS_ID)
+            .values(payout_status="NONE")
+        )
+        await s.commit()
+
+    async def _raise_400(_instr):
+        raise NovacApiError("Invalid destination bank account", status_code=400)
+
+    orig_transfer = novac.initiate_transfer
+    novac.initiate_transfer = _raise_400  # type: ignore[method-assign]
+    r_400 = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "RELEASE_TO_SUPPLIER", "note": "Test 4xx recovery"},
+    )
+    assert r_400.status_code == 400
+    assert r_400.json()["error"]["code"] == "NOVAC_API_ERROR"
+
+    # Verify lock released cleanly to FAILED_RETRYABLE so retry succeeds!
+    pool_retryable = (
+        await client.get(f"/api/supply-pools/{POOL_DISPUTED_EGGS_ID}", headers=admin_h)
+    ).json()["data"]
+    assert pool_retryable["payout_status"] == "FAILED_RETRYABLE"
+
+    novac.initiate_transfer = orig_transfer  # type: ignore[method-assign]
+    r_ok = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "RELEASE_TO_SUPPLIER", "note": "Retry succeeds"},
+    )
+    assert r_ok.status_code == 200
+    # M6: Full seeded Eggs pool accounting = 5 slots * 490,000 = 2,450,000 kobo!
+    assert r_ok.json()["data"]["payout_amount_kobo"] == 5 * 490_000
+
+
+@pytest.mark.asyncio
+async def test_m1_m4_m5_m6_m8_m10_security_and_accounting_regressions(test_env):
+    client, novac, _sf = test_env
+    admin_h = await _sandbox_headers(client, "ADMIN")
+    student_h = await _sandbox_headers(client, "STUDENT")
+
+    # M1: Partial refund failure during Admin resolve-dispute -> retry MUST NOT double-strike supplier!
+    eggs_ord_1 = det_id("order.ada.eggs.disputed.03")
+    novac.fail_refund_orders.add(eggs_ord_1)
+    r1 = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "REFUND_AND_STRIKE", "note": "Default batch 1"},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["data"]["failed_count"] == 1
+    assert r1.json()["data"]["supplier_strikes_count"] == 2  # 1 seeded + 1 new strike
+
+    novac.fail_refund_orders.remove(eggs_ord_1)
+    r2 = await client.post(
+        f"/api/admin/pools/{POOL_DISPUTED_EGGS_ID}/resolve-dispute",
+        headers=admin_h,
+        json={"resolution": "REFUND_AND_STRIKE", "note": "Retry remaining refund"},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["data"]["pool_status"] == "DEFAULTED_REFUNDED"
+    assert r2.json()["data"]["supplier_strikes_count"] == 2  # STRICTLY still 2 (never 3!)
+
+    # M5: +234 phone normalization catches banned Supplier 3's phone ("07061122334" == "+2347061122334")!
+    otp_x = (
+        await client.post(
+            "/api/auth/student/request-otp",
+            json={
+                "email": "phone.evader@student.oauife.edu.ng",
+                "matric_no": "POL/2023/011",
+                "full_name": "Phone Evader",
+            },
+        )
+    ).json()["data"]["demo_otp_hint"]
+    tok_x = (
+        await client.post(
+            "/api/auth/student/verify-otp",
+            json={"email": "phone.evader@student.oauife.edu.ng", "otp": otp_x},
+        )
+    ).json()["data"]["access_token"]
+    evade_apply = await client.post(
+        "/api/suppliers/apply",
+        headers={"Authorization": f"Bearer {tok_x}"},
+        json={
+            "supplier_type": "CAMPUS_VENDOR",
+            "business_name": "Brand New Alias",
+            "whatsapp_phone": "+234-706-112-2334",
+            "campus_landmark": "Mayfair",
+            "bank_code": "000014",
+            "bank_name": "ACCESS BANK",
+            "account_number": "9998887776",
+        },
+    )
+    assert evade_apply.status_code == 403
+    assert evade_apply.json()["error"]["code"] == "IDENTIFIER_BANNED"
+
+    # M4: Verified student's matric_no cannot be overwritten by unauthenticated request-otp!
+    overwrite = await client.post(
+        "/api/auth/student/request-otp",
+        json={
+            "email": "ada.okafor@student.oauife.edu.ng",
+            "matric_no": "CSC/2023/999",
+            "full_name": "Hijacked Name",
+        },
+    )
+    assert overwrite.status_code == 409
+
+    # M6: Seeded POOL_BUS_ID (paid_slots=9) has real matching SlotOrders refunded on process-expiry!
+    bus_exp = await client.post(f"/api/admin/pools/{POOL_BUS_ID}/process-expiry", headers=admin_h)
+    assert bus_exp.status_code == 200
+    assert bus_exp.json()["data"]["refunded_count"] == 2
+    assert bus_exp.json()["data"]["pool_status"] == "EXPIRED_REFUNDED"
+
+    # M8: Verified STUDENT_VENDOR cannot self-purchase slots in their own pool!
+    # Approve phone.evader with clean details as STUDENT_VENDOR and test self-buy block
+    clean_apply = await client.post(
+        "/api/suppliers/apply",
+        headers={"Authorization": f"Bearer {tok_x}"},
+        json={
+            "supplier_type": "STUDENT_VENDOR",
+            "business_name": "Clean Student Shop",
+            "whatsapp_phone": "08120009999",
+            "campus_landmark": "Awo Hall",
+            "matric_no": "POL/2023/011",
+            "bank_code": "000014",
+            "bank_name": "ACCESS BANK",
+            "account_number": "9998887776",
+        },
+    )
+    assert clean_apply.status_code == 201
+    sv_sup_id = clean_apply.json()["data"]["id"]
+    await client.post(f"/api/admin/suppliers/{sv_sup_id}/approve", headers=admin_h)
+    own_pool = (
+        await client.post(
+            "/api/supply-pools",
+            headers={"Authorization": f"Bearer {tok_x}"},
+            json={
+                "title": "Self Buy Block Test Pool",
+                "description": "Tests M8 blocking supplier self-purchase & rating farming.",
+                "pickup_location": "Awo Hall",
+                "pickup_window": "Today",
+                "solo_price_kobo": 300_000,
+                "slot_price_kobo": 200_000,
+                "min_slots": 2,
+                "max_slots": 2,
+            },
+        )
+    ).json()["data"]
+    assert own_pool["allowed_actions"]["can_join"] is False
+    self_buy = await client.post(
+        "/api/payments/initiate",
+        headers={"Authorization": f"Bearer {tok_x}"},
+        json={"supply_pool_id": own_pool["id"], "quantity": 1},
+    )
+    assert self_buy.status_code == 403
+
+    # M10: Int64 overflow price rejected cleanly with 422 instead of Postgres 500
+    huge_req = await client.post(
+        "/api/demand-pools/requests",
+        headers=student_h,
+        json={
+            "raw_item_text": "gold bullion",
+            "quantity": 1,
+            "target_price_kobo": 10**19,
+        },
+    )
+    assert huge_req.status_code == 422
+
 

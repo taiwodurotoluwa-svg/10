@@ -108,13 +108,24 @@ async def request_student_otp(
             is_verified=False,
             otp_hash=otp_hash,
             otp_expires_at=expires_at,
+            otp_failed_attempts=0,
         )
         db.add(user)
     else:
-        user.matric_no = matric
-        user.full_name = full_name
+        # M4: Never overwrite a verified student's matric_no or full_name before OTP check!
+        if user.is_verified:
+            if user.matric_no and user.matric_no != matric:
+                raise AppError(
+                    "INVALID_MATRIC_FORMAT",
+                    "Submitted matric number does not match the verified student account for this email.",
+                    status_code=409,
+                )
+        else:
+            user.matric_no = matric
+            user.full_name = full_name
         user.otp_hash = otp_hash
         user.otp_expires_at = expires_at
+        user.otp_failed_attempts = 0
 
     await db.commit()
 
@@ -142,6 +153,9 @@ async def verify_student_otp(
     if user is None or not user.otp_hash or not user.otp_expires_at:
         raise AppError("OTP_INVALID_OR_EXPIRED", "Invalid or expired OTP code.", status_code=400)
 
+    # M4: Re-check blacklist on OTP verify so a newly-banned user cannot mint a 72h JWT
+    await _check_banned(db, email=user.email, matric=user.matric_no)
+
     expires = user.otp_expires_at
     if expires.tzinfo is None:
         expires = expires.replace(tzinfo=timezone.utc)
@@ -150,11 +164,17 @@ async def verify_student_otp(
 
     expected = _hash_otp(email, req.otp, settings.JWT_SECRET)
     if not hmac.compare_digest(user.otp_hash, expected):
+        user.otp_failed_attempts += 1
+        if user.otp_failed_attempts >= 5:
+            user.otp_hash = None
+            user.otp_expires_at = None
+        await db.commit()
         raise AppError("OTP_INVALID_OR_EXPIRED", "Invalid OTP code.", status_code=400)
 
     user.is_verified = True
     user.otp_hash = None
     user.otp_expires_at = None
+    user.otp_failed_attempts = 0
     await db.commit()
     await db.refresh(user)
 

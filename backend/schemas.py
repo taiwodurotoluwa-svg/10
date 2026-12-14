@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 CANONICAL_CATEGORIES: tuple[str, ...] = (
     "Foodstuffs & Groceries",
@@ -23,6 +24,9 @@ DEFAULT_CATEGORY_IMAGES: dict[str, str] = {
     "Exam-Break Transport": "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=800&q=80",
     "Essentials": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=800&q=80",
 }
+
+# NGN 100,000,000 cap in kobo prevents Postgres BIGINT overflow 500s (M10)
+MAX_KOBO_AMOUNT = 10_000_000_000
 
 
 def compute_fee_kobo(slot_price_kobo: int, quantity: int = 1) -> int:
@@ -55,9 +59,24 @@ def split_full_name(full_name: str) -> tuple[str, str]:
     return first, last
 
 
+def normalize_ng_phone(phone: str) -> str:
+    """Canonicalize Nigerian phone formats (+234803..., 234-803..., 0803 123 4567 -> 08031234567) (M5)."""
+    digits = re.sub(r"\D+", "", (phone or "").strip())
+    if digits.startswith("234") and len(digits) == 13:
+        return "0" + digits[3:]
+    if digits.startswith("2340") and len(digits) == 14:
+        return "0" + digits[4:]
+    return digits
+
+
 def iso_utc(dt: datetime | None) -> str | None:
+    """Serialize both naive (SQLite) and aware (Postgres) UTC datetimes consistently with `Z` (m4)."""
     if dt is None:
         return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
     return dt.isoformat().replace("+00:00", "Z")
 
 
@@ -88,12 +107,20 @@ class CreateSupplyPoolRequest(BaseModel):
     image_url: str = Field(default="", max_length=1000)
     pickup_location: str = Field(..., min_length=3, max_length=200)
     pickup_window: str = Field(..., min_length=3, max_length=200)
-    solo_price_kobo: int = Field(..., gt=0)
-    slot_price_kobo: int = Field(..., gt=0)
+    solo_price_kobo: int = Field(..., gt=0, le=MAX_KOBO_AMOUNT)
+    slot_price_kobo: int = Field(..., gt=0, le=MAX_KOBO_AMOUNT)
     min_slots: int = Field(..., ge=1, le=500)
     max_slots: int = Field(..., ge=1, le=500)
     funding_deadline_hours: int = Field(default=48, ge=1, le=336)
     demand_pool_id: str | None = None
+
+    @field_validator("image_url")
+    @classmethod
+    def _validate_image_url(cls, val: str) -> str:
+        cleaned = (val or "").strip()
+        if cleaned and not cleaned.startswith(("https://", "http://")):
+            raise ValueError("image_url must be empty or use http:// or https://.")
+        return cleaned
 
 
 class ConfirmPickupRequest(BaseModel):
@@ -106,7 +133,7 @@ class ConfirmPickupRequest(BaseModel):
 class CreateDemandRequest(BaseModel):
     raw_item_text: str = Field(..., min_length=3, max_length=300)
     quantity: int = Field(default=1, ge=1, le=50)
-    target_price_kobo: int = Field(..., gt=0)
+    target_price_kobo: int = Field(..., gt=0, le=MAX_KOBO_AMOUNT)
 
 
 # --- Order Requests ---

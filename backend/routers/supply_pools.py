@@ -73,15 +73,24 @@ async def get_supply_pool(
     if pool is None:
         raise AppError("NOT_FOUND", "Supply pool not found.", status_code=404)
 
-    # Lazy check for expired FUNDING pools with 0 paid orders (MAJOR 7)
+    # M9: Atomic conditional lazy expiry (cannot overwrite concurrent payment!)
     now = datetime.now(timezone.utc)
     deadline = pool.funding_deadline
     if deadline.tzinfo is None:
         deadline = deadline.replace(tzinfo=timezone.utc)
     if pool.status == "FUNDING" and deadline <= now and pool.paid_slots == 0:
-        pool.status = "EXPIRED_REFUNDED"
-        await db.commit()
-        await db.refresh(pool)
+        upd = await db.execute(
+            update(SupplyPool)
+            .where(
+                SupplyPool.id == pool.id,
+                SupplyPool.status == "FUNDING",
+                SupplyPool.paid_slots == 0,
+            )
+            .values(status="EXPIRED_REFUNDED")
+        )
+        if int(upd.rowcount or 0) == 1:
+            await db.commit()
+            await db.refresh(pool)
 
     payload = await serialize_supply_pool(db, pool, actor)
     return ok_response(payload)

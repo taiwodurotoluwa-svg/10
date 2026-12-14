@@ -1,4 +1,4 @@
-"""Async SQLAlchemy database setup with Neon/Supabase `asyncpg` URL sanitization (F7)."""
+"""Async SQLAlchemy database setup with hardened Neon/Supabase `asyncpg` URL sanitization (F7, M10)."""
 
 from __future__ import annotations
 
@@ -19,11 +19,32 @@ class Base(DeclarativeBase):
     pass
 
 
-def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
-    """Convert any Postgres URL to asyncpg-safe form and extract SSL connect_args.
+# libpq / Supabase / Neon query parameters unsupported by asyncpg.connect(**kwargs) (M10)
+_UNSUPPORTED_ASYNCPG_PARAMS = frozenset(
+    {
+        "channel_binding",
+        "pgbouncer",
+        "sslrootcert",
+        "sslcert",
+        "sslkey",
+        "gssencmode",
+        "target_session_attrs",
+        "connection_limit",
+        "options",
+        "pool_timeout",
+        "connect_timeout",
+    }
+)
 
-    Fixes F7: `asyncpg` rejects `?sslmode=require` and `?channel_binding=require`
-    query parameters that Neon/Supabase paste into connection strings by default.
+
+def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
+    """Convert any Postgres URL to asyncpg-safe form and extract SSL / PgBouncer connect_args.
+
+    Fixes F7 + M10:
+    - Rewrites `postgres://` / `postgresql://` / `postgresql+psycopg2://` -> `postgresql+asyncpg://`.
+    - Strips unsupported libpq/pooler params (`sslmode`, `channel_binding`, `pgbouncer`, `sslrootcert`, etc.).
+    - Configures `connect_args["ssl"] = "require"` for remote hosts.
+    - Disables prepared statement cache (`statement_cache_size=0`) when PgBouncer or port 6543 is used.
     """
     url = (raw_url or "").strip()
     if not url:
@@ -34,7 +55,6 @@ def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
             url = url.replace("sqlite:///", "sqlite+aiosqlite:///", 1)
         return url, {"check_same_thread": False}
 
-    # Normalize postgres scheme for asyncpg
     if url.startswith("postgres://"):
         url = "postgresql+asyncpg://" + url[len("postgres://") :]
     elif url.startswith("postgresql://"):
@@ -48,6 +68,7 @@ def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
     connect_args: dict[str, Any] = {}
     filtered_query: list[tuple[str, str]] = []
     explicit_ssl_disable = False
+    uses_pgbouncer = parsed.port == 6543
 
     for key, val in query_pairs:
         low_key = key.lower()
@@ -57,8 +78,10 @@ def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
                 explicit_ssl_disable = True
             else:
                 connect_args["ssl"] = "require"
-        elif low_key == "channel_binding":
-            # Not supported by asyncpg as a connect() kwarg
+        elif low_key == "pgbouncer":
+            if low_val in {"true", "1", "yes"}:
+                uses_pgbouncer = True
+        elif low_key in _UNSUPPORTED_ASYNCPG_PARAMS:
             continue
         else:
             filtered_query.append((key, val))
@@ -66,6 +89,9 @@ def sanitize_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
     hostname = (parsed.hostname or "").lower()
     if not explicit_ssl_disable and hostname not in {"localhost", "127.0.0.1", "::1", ""}:
         connect_args.setdefault("ssl", "require")
+
+    if uses_pgbouncer:
+        connect_args["statement_cache_size"] = 0
 
     clean_url = urlunparse(
         (
@@ -91,6 +117,7 @@ def create_engine_and_sessionmaker(
     }
     if not clean_url.startswith("sqlite"):
         engine_kwargs["pool_pre_ping"] = True
+        engine_kwargs["pool_recycle"] = 300  # M10: Neon serverless scale-to-zero resilience
         engine_kwargs["pool_size"] = 5
         engine_kwargs["max_overflow"] = 10
 
