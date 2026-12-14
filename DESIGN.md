@@ -1,7 +1,7 @@
 ---
-version: 1.0.0
-name: TBD (Peace to Name)
-theme: Pending Peace's Creative Direction
+version: 1.1.0
+name: TBD (Peace to Finalize — Configurable in frontend/src/config/brand.js)
+theme: Sunlit Great-Ife Fintech (A+B Hybrid)
 description: Two-sided OAU campus bulk-buying platform (Supply Pools + Demand Pools) powered by AI auto-sorting and Novac Payment API escrow. Peace holds full creative authority over brand identity, visual theme, typography, colors, and spatial layout.
 ---
 
@@ -21,27 +21,33 @@ description: Two-sided OAU campus bulk-buying platform (Supply Pools + Demand Po
 
 ---
 
-## 1. Brand Identity & Design Tokens *(Peace's Creative Space — Edit Freely!)*
+## 1. Brand Identity & Design Tokens *(Sunlit Great-Ife Fintech — A+B Hybrid)*
 
-- **Product Name:** `[Peace to pick — e.g., BulkOAU / IfeBulk / PoolBuy / your own original name!]`
-- **One-Line Tagline:** `[Peace to refine — e.g., "Pool together on OAU. Pay less, backed by Novac escrow."]`
-- **Visual Vibe:** `[Peace to define — e.g., Warm Campus Editorial / Crisp Fintech Market / Bold Neo-Brutalist / etc.]`
+- **Product Name:** *TBD — Peace to finalize later* (centralized in `frontend/src/config/brand.js` so renaming updates every header, title, and WhatsApp share copy at once).
+- **One-Line Tagline:** *"Pool together on OAU. Save 20–35%, protected by Novac escrow."*
+- **Visual Vibe:** **Sunlit Great-Ife Fintech (A+B Hybrid)** — combines warm sunlit ivory paper (`#FAF8F4`), expressive editorial typography (`Bricolage Grotesque` + `DM Sans` + `JetBrains Mono`), and crisp fintech trust signals anchored in Great Ife Forest Emerald (`#0A5C36`), Burnt Terracotta-Amber savings highlights (`#C2410C` / `#D97706`), and Cobalt Escrow lock states (`#1D4ED8`).
+- **Styling Stack:** Plain CSS with CSS custom properties (`frontend/src/styles/tokens.css` + modular component/page stylesheets).
 
-### Suggested CSS Custom Properties Structure (`frontend/src/styles/tokens.css`)
-*(Replace all values with your chosen palette & fonts!)*
+### CSS Custom Properties (`frontend/src/styles/tokens.css`)
 ```css
 :root {
-  --brand-primary: /* your primary CTA color */;
-  --brand-accent: /* your savings / highlight accent */;
-  --surface-canvas: /* page background */;
-  --surface-card: /* card background */;
-  --ink-primary: /* main text */;
-  --ink-muted: /* secondary text */;
-  --status-funding: /* active pool color */;
-  --status-escrow: /* locked escrow / trust color */;
-  --status-success: /* verified / settled color */;
-  --status-warning: /* striked / pickup needed color */;
-  --status-danger: /* disputed / refunded / banned color */;
+  --brand-primary: #0a5c36;
+  --brand-primary-hover: #08482a;
+  --brand-primary-soft: #e6f4ec;
+  --brand-accent: #c2410c;
+  --brand-accent-soft: #fff1eb;
+  --surface-canvas: #faf8f4;
+  --surface-card: #ffffff;
+  --surface-subtle: #f3efe7;
+  --border-subtle: #e5dfd3;
+  --border-strong: #cfc6b4;
+  --ink-primary: #18221d;
+  --ink-muted: #5a655e;
+  --status-funding: #b45309;
+  --status-escrow: #1d4ed8;
+  --status-success: #0a5c36;
+  --status-warning: #c2410c;
+  --status-danger: #b91c1c;
 }
 ```
 

@@ -1,0 +1,320 @@
+.pool-detail-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  margin-bottom: 16px;
+}
+
+.pool-detail-back:hover {
+  color: var(--brand-primary);
+}
+
+.pool-detail-layout {
+  display: grid;
+  grid-template-columns: 1.35fr 0.85fr;
+  gap: 22px;
+  align-items: start;
+}
+
+.pool-detail-main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pool-detail-hero {
+  overflow: hidden;
+}
+
+.pool-detail-media {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  max-height: 340px;
+  width: 100%;
+  background: linear-gradient(135deg, var(--brand-primary-soft), var(--surface-subtle));
+  overflow: hidden;
+}
+
+.pool-detail-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pool-detail-hero-body {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pool-detail-title {
+  font-size: clamp(22px, 2.6vw, 28px);
+  line-height: 1.18;
+}
+
+.pool-detail-desc {
+  color: var(--ink-secondary);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.pool-detail-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.pool-fact-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.pool-fact-item > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pool-fact-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+/* Escrow Progress Stepper */
+.escrow-stepper-card {
+  padding: 20px 22px;
+}
+
+.escrow-stepper {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.escrow-step {
+  min-width: 0;
+  padding: 12px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.escrow-step.is-done {
+  background: var(--brand-primary-soft);
+  border-color: var(--status-success-border);
+}
+
+.escrow-step.is-active {
+  background: var(--status-escrow-bg);
+  border-color: var(--status-escrow-border);
+}
+
+.escrow-step-num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.escrow-step.is-done .escrow-step-num {
+  color: var(--brand-primary);
+}
+
+.escrow-step.is-active .escrow-step-num {
+  color: var(--status-escrow);
+}
+
+.escrow-step-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.escrow-step-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.escrow-exception-banner {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger);
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Ledger & Supplier Cards */
+.pool-section-card {
+  padding: 20px 22px;
+}
+
+.pool-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ledger-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ledger-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+/* Sticky Checkout Column */
+.checkout-card {
+  position: sticky;
+  top: 88px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.checkout-price-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.checkout-qty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.checkout-qty-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkout-qty-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.checkout-qty-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.checkout-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  font-size: 13.5px;
+}
+
+.checkout-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.checkout-total {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-strong);
+  font-weight: 800;
+  font-size: 15.5px;
+}
+
+.checkout-shield-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+}
+
+.share-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 900px) {
+  .pool-detail-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .checkout-card {
+    position: static;
+  }
+}
+
+@media (max-width: 640px) {
+  .escrow-stepper {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .pool-detail-hero-body,
+  .escrow-stepper-card,
+  .pool-section-card,
+  .checkout-card {
+    padding: 16px;
+  }
+}

@@ -1,0 +1,78 @@
+/* ==========================================================================
+   DESIGN.md — Sunlit Great-Ife Fintech (A+B Hybrid) Tokens
+   Plain CSS Custom Properties for OAU Bulk Buy Platform
+   ========================================================================== */
+
+:root {
+  /* Brand & Accent */
+  --brand-primary: #0a5c36;
+  --brand-primary-hover: #08482a;
+  --brand-primary-soft: #e6f4ec;
+  --brand-primary-ring: rgba(10, 92, 54, 0.22);
+
+  --brand-accent: #c2410c;
+  --brand-accent-hover: #9a3412;
+  --brand-accent-soft: #fff1eb;
+
+  --brand-gold: #d97706;
+  --brand-gold-soft: #fef3c7;
+
+  /* Surfaces (Warm Sunlit Paper + Crisp Cards) */
+  --surface-canvas: #faf8f4;
+  --surface-card: #ffffff;
+  --surface-subtle: #f3efe7;
+  --surface-elevated: #ffffff;
+  --surface-dark: #15221b;
+
+  /* Borders */
+  --border-subtle: #e5dfd3;
+  --border-strong: #cfc6b4;
+
+  /* Typography Ink */
+  --ink-primary: #18221d;
+  --ink-secondary: #37433c;
+  --ink-muted: #5a655e;
+  --ink-inverse: #ffffff;
+
+  /* Multi-Modal Semantic Status Tokens */
+  --status-funding: #b45309;
+  --status-funding-bg: #fef3c7;
+  --status-funding-border: #fcd34d;
+
+  --status-escrow: #1d4ed8;
+  --status-escrow-bg: #dbeafe;
+  --status-escrow-border: #93c5fd;
+
+  --status-success: #0a5c36;
+  --status-success-bg: #e6f4ec;
+  --status-success-border: #86efac;
+
+  --status-warning: #c2410c;
+  --status-warning-bg: #ffedd5;
+  --status-warning-border: #fdba74;
+
+  --status-danger: #b91c1c;
+  --status-danger-bg: #fee2e2;
+  --status-danger-border: #fca5a5;
+
+  /* Typography Families */
+  --font-display: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Radii & Shadows */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 9999px;
+
+  --shadow-xs: 0 1px 2px rgba(24, 34, 29, 0.05);
+  --shadow-sm: 0 2px 8px rgba(24, 34, 29, 0.06);
+  --shadow-md: 0 8px 24px rgba(24, 34, 29, 0.08);
+  --shadow-modal: 0 20px 50px rgba(24, 34, 29, 0.18);
+
+  /* Layout */
+  --container-max: 1240px;
+  --topbar-height: 70px;
+}
