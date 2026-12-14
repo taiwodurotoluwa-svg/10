@@ -27,6 +27,10 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: AI_SORTER_TIMEOUT_SECONDS
+        value: "4.5"
       - key: NOVAC_BASE_URL
         value: https://api.novacpayment.com
       - key: NOVAC_PUBLIC_KEY

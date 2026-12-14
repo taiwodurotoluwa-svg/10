@@ -32,8 +32,8 @@ class Settings(BaseSettings):
 
     # AI Auto-Sorter
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.0-flash"
-    AI_SORTER_TIMEOUT_SECONDS: float = 2.5
+    GEMINI_MODEL: str = "gemini-3.1-flash-lite"
+    AI_SORTER_TIMEOUT_SECONDS: float = 4.5
 
     # Novac Payment API
     NOVAC_BASE_URL: str = "https://api.novacpayment.com"
