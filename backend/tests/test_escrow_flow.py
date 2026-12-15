@@ -1193,7 +1193,8 @@ async def test_r2_p1_atomic_guards_408_lock_currency_and_ban_enforcement(test_en
     )
     assert ban_res.status_code == 200
     reapprove = await client.post(f"/api/admin/suppliers/{SUPPLIER_PENDING_ID}/approve", headers=admin_h)
-    assert reapprove.status_code == 409
+    assert reapprove.status_code == 403
+    assert reapprove.json()["error"]["code"] == "IDENTIFIER_BANNED"
 
     # Ban SUPPLIER_1 (Mama Tobi) -> her live JWT gets 403 AND students can no longer join her open POOL_RICE_ID!
     sup1_me = (await client.get("/api/auth/me", headers=supplier_h)).json()["data"]
@@ -1505,6 +1506,188 @@ async def test_r3_dual_bucket_otp_rate_limit_and_admin_reconcile_payout(test_env
     # 7. Belt-and-suspenders sk_live_ / pk_live_ prefix detection
     assert _Settings(NOVAC_SECRET_KEY="sk_live_abc").is_live_novac_keys is True
     assert _Settings(NOVAC_PUBLIC_KEY="pk_live_abc").is_live_novac_keys is True
+
+
+@pytest.mark.asyncio
+async def test_r4_p0_p1_p2_role_overbook_ban_otp_lockout_and_kill_switch(test_env, tmp_path):
+    """Verify P0 #2/#3/#4, P1 #8/#9, P2 #3/#6, & 5-strike OTP invalidation."""
+    from sqlalchemy import select
+
+    client, novac, session_factory = test_env
+    admin_h = await _sandbox_headers(client, "ADMIN")
+    supplier_h = await _sandbox_headers(client, "SUPPLIER")
+    student_h = await _sandbox_headers(client, "STUDENT")
+
+    # 1. P0 #3: Non-student CAMPUS_VENDOR and ADMIN cannot join supply pools (403 FORBIDDEN)!
+    for bad_h in (supplier_h, admin_h):
+        r_join = await client.post(
+            "/api/payments/initiate",
+            headers=bad_h,
+            json={"supply_pool_id": POOL_RICE_ID, "quantity": 1},
+        )
+        assert r_join.status_code == 403
+        assert r_join.json()["error"]["code"] == "FORBIDDEN"
+
+    # 2. P0 #4: Fail-closed live-key kill switch aborts when NOVAC_SIMULATE_SETTLEMENT_ON_SANDBOX_LIMIT=True
+    # or when real keys lack a test prefix!
+    db_file = tmp_path / "kill.db"
+    sim_live = Settings(
+        DATABASE_URL=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        JWT_SECRET="unit-test-jwt-secret-key-at-least-32-chars",
+        NOVAC_PUBLIC_KEY="nc_livepk_real_live_key",
+        NOVAC_SECRET_KEY="nc_livesk_real_live_key",
+        USE_MOCK_NOVAC=False,
+        ENABLE_SANDBOX_LOGIN=False,
+        SANDBOX_SHOW_OTP_HINT=False,
+        AUTO_SEED=False,
+        NOVAC_SIMULATE_SETTLEMENT_ON_SANDBOX_LIMIT=True,
+    )
+    with pytest.raises(RuntimeError, match="SECURITY ABORT"):
+        create_app(settings=sim_live)
+
+    unfamiliar_real = Settings(
+        NOVAC_PUBLIC_KEY="prod_abc123456",
+        NOVAC_SECRET_KEY="prod_xyz987654",
+    )
+    assert unfamiliar_real.is_live_novac_keys is True
+
+    # 3. P2 #3: Whitespace-only payloads and dummy 0000000000 phone rejected with 422!
+    blank_demand = await client.post(
+        "/api/demand-pools/requests",
+        headers=student_h,
+        json={"raw_item_text": "       ", "quantity": 1, "target_price_kobo": 500_000},
+    )
+    assert blank_demand.status_code == 422
+    zero_phone = await client.post(
+        "/api/suppliers/apply",
+        headers=student_h,
+        json={
+            "supplier_type": "STUDENT_VENDOR",
+            "business_name": "Zero Phone Test",
+            "whatsapp_phone": "0000000000",
+            "campus_landmark": "SUB",
+            "bank_code": "000014",
+            "bank_name": "ACCESS BANK",
+            "account_number": "0777888999",
+        },
+    )
+    assert zero_phone.status_code == 422
+
+    # 4. 5 wrong OTP attempts invalidate otp_hash (6th attempt with previously valid OTP fails!)
+    otp_req = await client.post(
+        "/api/auth/student/request-otp",
+        json={
+            "email": "otp.lockout@student.oauife.edu.ng",
+            "matric_no": "CHE/2023/041",
+            "full_name": "OTP Lockout",
+        },
+    )
+    assert otp_req.status_code == 200
+    real_otp = otp_req.json()["data"]["demo_otp_hint"]
+    wrong_otp = "000000" if real_otp != "000000" else "999999"
+    for _ in range(5):
+        bad_v = await client.post(
+            "/api/auth/student/verify-otp",
+            json={"email": "otp.lockout@student.oauife.edu.ng", "otp": wrong_otp},
+        )
+        assert bad_v.status_code == 400
+    # Now even the real OTP MUST fail because otp_hash was wiped after 5 wrong tries!
+    after_wipe = await client.post(
+        "/api/auth/student/verify-otp",
+        json={"email": "otp.lockout@student.oauife.edu.ng", "otp": real_otp},
+    )
+    assert after_wipe.status_code == 400
+
+    # 5. P0 #2: Retrying an OVERBOOKED_REFUND_PENDING order on a READY_FOR_PICKUP pool MUST NOT
+    # strand SupplyPool.payout_status in REFUND_IN_PROGRESS!
+    ov_pool_id = (
+        await client.post(
+            "/api/supply-pools",
+            headers=supplier_h,
+            json={
+                "title": "Overbook Retry Safe Pool",
+                "description": "1-slot pool verifying overbooked retry does not lock READY_FOR_PICKUP.",
+                "pickup_location": "SUB Car Park",
+                "pickup_window": "Today",
+                "solo_price_kobo": 300_000,
+                "slot_price_kobo": 200_000,
+                "min_slots": 1,
+                "max_slots": 1,
+            },
+        )
+    ).json()["data"]["id"]
+
+    # Checkout #1 starts, hold expires, Checkout #2 wins & confirms pickup
+    i1 = (
+        await client.post("/api/payments/initiate", headers=student_h, json={"supply_pool_id": ov_pool_id, "quantity": 1})
+    ).json()["data"]
+    async with session_factory() as s:
+        await s.execute(
+            update(SlotOrder)
+            .where(SlotOrder.novac_reference == i1["novac_reference"])
+            .values(hold_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+        )
+        await s.commit()
+    i2 = (
+        await client.post("/api/payments/initiate", headers=student_h, json={"supply_pool_id": ov_pool_id, "quantity": 1})
+    ).json()["data"]
+    v2 = (await client.get(f"/api/payments/verify/{i2['novac_reference']}", headers=student_h)).json()["data"]
+    await client.post(f"/api/supply-pools/{ov_pool_id}/mark-ready", headers=supplier_h)
+    await client.post(
+        f"/api/supply-pools/{ov_pool_id}/confirm-pickup",
+        headers=supplier_h,
+        json={"pickup_code": v2["pickup_code"]},
+    )
+
+    # Late verify on i1 fails initial auto-refund -> leaves i1 in OVERBOOKED_REFUND_PENDING (with paid_at=None!)
+    novac.fail_refund_orders.add(i1["order_id"])
+    v1_late = await client.get(f"/api/payments/verify/{i1['novac_reference']}", headers=student_h)
+    assert v1_late.status_code == 200
+    assert v1_late.json()["data"]["status"] == "OVERBOOKED_REFUND_PENDING"
+    assert v1_late.json()["data"]["paid_at"] is None
+
+    # Clear failure and retry via Admin /refund-all -> refunds i1 AND keeps payout_status == NONE!
+    novac.fail_refund_orders.remove(i1["order_id"])
+    retry_ov = await client.post(
+        f"/api/payments/pools/{ov_pool_id}/refund-all",
+        headers=admin_h,
+        json={"reason": "Retry orphaned overbook refund"},
+    )
+    assert retry_ov.status_code == 200, retry_ov.text
+    assert retry_ov.json()["data"]["refunded_count"] == 1
+
+    ov_pool_after = (await client.get(f"/api/supply-pools/{ov_pool_id}", headers=admin_h)).json()["data"]
+    assert ov_pool_after["payout_status"] == "NONE"
+    # Supplier can still release payout cleanly!
+    rel_ok = await client.post(f"/api/payments/pools/{ov_pool_id}/release", headers=supplier_h)
+    assert rel_ok.status_code == 200, rel_ok.text
+    assert rel_ok.json()["data"]["pool_status"] == "SETTLED"
+
+    # 6. P1 #8: In-flight payment completing AFTER owning supplier is banned triggers auto-refund!
+    inflight = (
+        await client.post(
+            "/api/payments/initiate",
+            headers=student_h,
+            json={"supply_pool_id": POOL_RICE_ID, "quantity": 1},
+        )
+    ).json()["data"]
+    sup1_id = (await client.get("/api/auth/me", headers=supplier_h)).json()["data"]["supplier_id"]
+    await client.post(
+        f"/api/admin/suppliers/{sup1_id}/ban",
+        headers=admin_h,
+        json={"reason": "Banned mid-checkout"},
+    )
+    verify_after_ban = await client.get(
+        f"/api/payments/verify/{inflight['novac_reference']}", headers=student_h
+    )
+    assert verify_after_ban.status_code == 200
+    assert verify_after_ban.json()["data"]["status"] == "REFUNDED"
+    async with session_factory() as s:
+        ord_row = (
+            await s.execute(select(SlotOrder).where(SlotOrder.novac_reference == inflight["novac_reference"]))
+        ).scalar_one()
+        assert ord_row.paid_at is None
+
 
 
 

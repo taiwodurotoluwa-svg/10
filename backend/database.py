@@ -170,10 +170,3 @@ async def init_db(engine: AsyncEngine) -> None:
                 "ON demand_requests (demand_pool_id, created_at)",
             ):
                 await conn.execute(text(ddl))
-
-
-async def session_dependency(
-    session_factory: async_sessionmaker[AsyncSession],
-) -> AsyncIterator[AsyncSession]:
-    async with session_factory() as session:
-        yield session

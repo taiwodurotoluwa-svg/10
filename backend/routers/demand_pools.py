@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.config import Settings, get_settings
 from backend.deps import get_db, require_student_buyer
 from backend.errors import AppError, ok_response
-from backend.models import DemandPool, DemandRequest, SupplyPool, new_id
+from backend.models import DemandPool, DemandRequest, Supplier, SupplyPool, new_id
 from backend.schemas import CreateDemandRequest
 from backend.services.ai_sorter import sort_campus_item
 from payments.contracts import AuthenticatedActor
@@ -163,16 +163,18 @@ async def submit_demand_request(
     db.add(demand_req)
     await db.commit()
 
-    # Cross-match active non-expired FUNDING/ESCROWED Supply Pools (exclude refunding pools)
+    # Cross-match active non-expired FUNDING/ESCROWED Supply Pools from VERIFIED suppliers only
     now = datetime.now(timezone.utc)
     match_res = await db.execute(
         select(SupplyPool)
+        .join(Supplier, Supplier.id == SupplyPool.supplier_id)
         .where(
             SupplyPool.normalized_item_key == sorted_item.normalized_item_key,
             SupplyPool.status.in_(("FUNDING", "ESCROWED_LOCKED")),
             SupplyPool.payout_status == "NONE",
             SupplyPool.paid_slots < SupplyPool.max_slots,
             SupplyPool.funding_deadline > now,
+            Supplier.status == "VERIFIED",
         )
         .order_by(SupplyPool.slot_price_kobo.asc())
         .limit(5)

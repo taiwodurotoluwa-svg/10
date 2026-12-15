@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -73,6 +73,12 @@ class SQLAlchemyPaymentBridge:
     async def reserve_slot_for_checkout(
         self, actor: AuthenticatedActor, supply_pool_id: str, quantity: int
     ) -> CheckoutInitData:
+        if actor.role != "STUDENT" and not actor.matric_no:
+            raise AppError(
+                "FORBIDDEN",
+                "Only verified OAU students can join supply pools.",
+                status_code=403,
+            )
         if quantity < 1:
             raise AppError("BAD_REQUEST", "Quantity must be at least 1.", status_code=400)
 
@@ -343,13 +349,21 @@ class SQLAlchemyPaymentBridge:
                 )
                 return payload, None
 
-            # P0 #3 + Blocker 2: Require payout_status == 'NONE' so no payment credits a pool undergoing refund!
+            # Require payout_status == 'NONE', verified owning supplier, and unexpired FUNDING deadline
+            verified_supplier_exists = exists(
+                select(1).where(
+                    Supplier.id == SupplyPool.supplier_id,
+                    Supplier.status == "VERIFIED",
+                )
+            )
             pool_upd = await db.execute(
                 update(SupplyPool)
                 .where(
                     SupplyPool.id == order.supply_pool_id,
                     SupplyPool.status.in_(("FUNDING", "ESCROWED_LOCKED")),
                     SupplyPool.payout_status == "NONE",
+                    verified_supplier_exists,
+                    or_(SupplyPool.status != "FUNDING", SupplyPool.funding_deadline > now),
                     (SupplyPool.paid_slots + order.quantity) <= SupplyPool.max_slots,
                 )
                 .values(
@@ -384,13 +398,15 @@ class SQLAlchemyPaymentBridge:
                 )
                 return payload, None
 
-            # Late payment after pool filled/expired/refunding -> auto-refund via Novac!
+            # Late payment after pool filled/expired/refunding/supplier-banned -> auto-refund via Novac!
+            # Clear paid_at so an overbooked non-member cannot pass can_rate_order if pool later defaults.
             refund_ref = _make_refund_reference(order.id)
             await db.execute(
                 update(SlotOrder)
                 .where(SlotOrder.id == order.id)
                 .values(
                     status="OVERBOOKED_REFUND_PENDING",
+                    paid_at=None,
                     pickup_code=None,
                     refund_reference=refund_ref,
                 )
@@ -680,7 +696,41 @@ class SQLAlchemyPaymentBridge:
                     for o in overbooked
                 ]
 
-            # P0 #2 + P0 #3: Atomically lock pool into REFUND_IN_PROGRESS & close FUNDING window!
+            # Inspect refundable orders BEFORE mutating SupplyPool so overbooked-only retries
+            # NEVER strand a READY_FOR_PICKUP / EXPIRED_REFUNDED pool in REFUND_IN_PROGRESS!
+            pre_ord_res = await db.execute(
+                select(SlotOrder).where(
+                    SlotOrder.supply_pool_id == pool.id,
+                    SlotOrder.status.in_(
+                        ("PAID_IN_ESCROW", "DISPUTED", "REFUND_PENDING", "OVERBOOKED_REFUND_PENDING")
+                    ),
+                )
+            )
+            pre_orders = list(pre_ord_res.scalars().all())
+            pool_orders = [o for o in pre_orders if o.status != "OVERBOOKED_REFUND_PENDING"]
+            overbooked_orders = [o for o in pre_orders if o.status == "OVERBOOKED_REFUND_PENDING"]
+
+            if not pool_orders and overbooked_orders:
+                overbook_instructions: list[RefundInstruction] = []
+                for order in overbooked_orders:
+                    if not order.refund_reference:
+                        order.refund_reference = _make_refund_reference(order.id)
+                    overbook_instructions.append(
+                        RefundInstruction(
+                            supply_pool_id=pool.id,
+                            order_id=order.id,
+                            refund_reference=order.refund_reference,
+                            novac_reference=order.novac_reference,
+                            novac_transaction_id=order.novac_transaction_id,
+                            amount_kobo=order.total_paid_kobo,
+                            reason=reason,
+                            target_pool_status=None,
+                        )
+                    )
+                await db.commit()
+                return overbook_instructions
+
+            # Atomically lock pool into REFUND_IN_PROGRESS & close FUNDING window!
             lock_res = await db.execute(
                 update(SupplyPool)
                 .where(
@@ -703,7 +753,7 @@ class SQLAlchemyPaymentBridge:
                     status_code=409,
                 )
 
-            # P0 #3: Expire all active PENDING_PAYMENT holds so no new buyer joins a refunding pool
+            # Expire all active PENDING_PAYMENT holds so no new buyer joins a refunding pool
             await db.execute(
                 update(SlotOrder)
                 .where(
@@ -713,15 +763,7 @@ class SQLAlchemyPaymentBridge:
                 .values(status="EXPIRED_UNPAID")
             )
 
-            ord_res = await db.execute(
-                select(SlotOrder).where(
-                    SlotOrder.supply_pool_id == pool.id,
-                    SlotOrder.status.in_(
-                        ("PAID_IN_ESCROW", "DISPUTED", "REFUND_PENDING", "OVERBOOKED_REFUND_PENDING")
-                    ),
-                )
-            )
-            orders = ord_res.scalars().all()
+            orders = pre_orders
 
             if not orders:
                 await db.execute(

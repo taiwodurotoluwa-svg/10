@@ -26,6 +26,7 @@ from backend.seed import (
 )
 from payments.contracts import AuthenticatedActor
 from payments.rate_limit import SlidingWindowRateLimiter
+from payments.webhooks import extract_client_ip
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -68,7 +69,7 @@ async def request_student_otp(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = extract_client_ip(request) or "unknown"
     email = req.email.strip().lower()
     ip_limiter: SlidingWindowRateLimiter = getattr(
         request.app.state, "otp_ip_limiter", _default_otp_ip_limiter
@@ -132,6 +133,12 @@ async def request_student_otp(
             raise AppError(
                 "IDENTIFIER_BANNED",
                 "This account has been permanently banned from the platform.",
+                status_code=403,
+            )
+        if user.role != "STUDENT":
+            raise AppError(
+                "FORBIDDEN",
+                "Student OTP login is only available for student accounts.",
                 status_code=403,
             )
         if user.is_verified:

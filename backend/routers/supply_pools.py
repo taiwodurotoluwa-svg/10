@@ -108,18 +108,8 @@ async def create_supply_pool(
         )
 
     assert actor.supplier_id is not None
-    # Release read transaction opened by auth dependency before outbound Gemini HTTP I/O
-    await db.rollback()
-    ai_http_client = getattr(request.app.state, "ai_http_client", None)
-    sorted_item = await sort_campus_item(
-        f"{req.title} {req.description}", settings, http_client=ai_http_client
-    )
-    image_url = req.image_url.strip() or DEFAULT_CATEGORY_IMAGES.get(
-        sorted_item.category, DEFAULT_CATEGORY_IMAGES["Essentials"]
-    )
-
-    item_key = sorted_item.normalized_item_key
-    category = sorted_item.category
+    # Skip Gemini entirely when claiming an already-classified DemandPool (saves up to 2.5s!)
+    ai_source = "FALLBACK"
     if req.demand_pool_id:
         demand_pool = await db.get(DemandPool, req.demand_pool_id)
         if demand_pool is None:
@@ -132,6 +122,23 @@ async def create_supply_pool(
             )
         item_key = demand_pool.normalized_item_key
         category = demand_pool.category
+    else:
+        # Release read transaction before outbound Gemini HTTP I/O; classify title first so
+        # pickup landmarks in description (e.g. "SUB Car Park") never pollute category!
+        await db.rollback()
+        ai_http_client = getattr(request.app.state, "ai_http_client", None)
+        sorted_item = await sort_campus_item(req.title, settings, http_client=ai_http_client)
+        if sorted_item.category == "Essentials" and not sorted_item.matched_catalog:
+            sorted_item = await sort_campus_item(
+                f"{req.title} {req.description}", settings, http_client=ai_http_client
+            )
+        item_key = sorted_item.normalized_item_key
+        category = sorted_item.category
+        ai_source = sorted_item.ai_source
+
+    image_url = req.image_url.strip() or DEFAULT_CATEGORY_IMAGES.get(
+        category, DEFAULT_CATEGORY_IMAGES["Essentials"]
+    )
 
     pool = SupplyPool(
         supplier_id=actor.supplier_id,
@@ -175,7 +182,7 @@ async def create_supply_pool(
     await db.refresh(pool)
 
     payload = await serialize_supply_pool(db, pool, actor)
-    payload["ai_source"] = sorted_item.ai_source
+    payload["ai_source"] = ai_source
     return ok_response(payload, status_code=201)
 
 

@@ -68,12 +68,17 @@ def create_app(
 
     should_seed = cfg.AUTO_SEED if auto_seed is None else auto_seed
 
-    # P0 #1 / R4: HARD KILL SWITCH — never allow sandbox shortcuts or auto-seed when ANY live Novac key is configured!
+    # HARD KILL SWITCH — never allow sandbox shortcuts, auto-seed, or simulated settlement with live Novac keys!
     if cfg.is_live_novac_keys or novac_mode == "live":
-        if cfg.ENABLE_SANDBOX_LOGIN or cfg.SANDBOX_SHOW_OTP_HINT or should_seed:
+        if (
+            cfg.ENABLE_SANDBOX_LOGIN
+            or cfg.SANDBOX_SHOW_OTP_HINT
+            or should_seed
+            or cfg.NOVAC_SIMULATE_SETTLEMENT_ON_SANDBOX_LIMIT
+        ):
             raise RuntimeError(
-                "SECURITY ABORT: Live Novac keys (nc_livesk_/nc_livepk_) cannot be used with "
-                "ENABLE_SANDBOX_LOGIN, SANDBOX_SHOW_OTP_HINT, or AUTO_SEED enabled!"
+                "SECURITY ABORT: Live Novac keys cannot be used with ENABLE_SANDBOX_LOGIN, "
+                "SANDBOX_SHOW_OTP_HINT, AUTO_SEED, or NOVAC_SIMULATE_SETTLEMENT_ON_SANDBOX_LIMIT enabled!"
             )
 
     if cfg.APP_ENV.strip().lower() == "production":
@@ -233,7 +238,9 @@ def create_app(
 
 
 def __getattr__(name: str) -> Any:
-    """Lazy `app` factory accessor (P2 #18: zero side effects on import, still supports `uvicorn backend.main:app`)."""
+    """Lazy cached `app` factory accessor (zero side effects on import, single engine on repeated access)."""
     if name == "app":
-        return create_app()
+        cached = create_app()
+        globals()["app"] = cached
+        return cached
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

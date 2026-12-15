@@ -203,6 +203,28 @@ async def apply_as_supplier(
     except NovacApiError as exc:
         raise AppError("NOVAC_API_ERROR", exc.message, status_code=exc.status_code) from exc
 
+    # Re-check blacklist AFTER Novac I/O using canonicalized bank_code:account_number (closes TOCTOU!)
+    post_checks = [
+        ("BANK_ACCOUNT", f"{verified_bank.bank_code.strip()}:{verified_bank.account_number.strip()}".lower()),
+        ("PHONE", normalized_phone),
+        ("EMAIL", email_key),
+    ]
+    if user_matric:
+        post_checks.append(("MATRIC", user_matric.lower()))
+    for id_type, id_val in post_checks:
+        ban_res = await db.execute(
+            select(BannedIdentifier).where(
+                BannedIdentifier.identifier_type == id_type,
+                BannedIdentifier.identifier_value == id_val,
+            )
+        )
+        if ban_res.scalar_one_or_none() is not None:
+            raise AppError(
+                "IDENTIFIER_BANNED",
+                "This bank account, phone number, email, or matric number is blacklisted.",
+                status_code=403,
+            )
+
     supplier = Supplier(
         user_id=user_id_str,
         supplier_type=req.supplier_type,

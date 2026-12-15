@@ -41,5 +41,7 @@ services:
         value: naira
       - key: NOVAC_WEBHOOK_ALLOWED_IP
         value: 18.233.137.110
+      - key: NOVAC_WEBHOOK_SECRET
+        sync: false
       - key: NOVAC_SIMULATE_SETTLEMENT_ON_SANDBOX_LIMIT
         value: "true"

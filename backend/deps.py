@@ -106,25 +106,27 @@ async def _resolve_actor_from_token(
 
 
 async def get_current_actor(
+    request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
-    db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AuthenticatedActor:
-    """Strict auth dependency yielding `payments.contracts.AuthenticatedActor` (F10)."""
+    """Strict auth dependency using a short-lived DB session (zero IDLE IN TRANSACTION during HTTP I/O)."""
     if creds is None or not creds.credentials:
         raise AppError("UNAUTHORIZED", "Authorization Bearer token required.", status_code=401)
-    return await _resolve_actor_from_token(creds.credentials, db, settings)
+    async with request.app.state.session_factory() as db:
+        return await _resolve_actor_from_token(creds.credentials, db, settings)
 
 
 async def get_optional_actor(
+    request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
-    db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AuthenticatedActor | None:
     if creds is None or not creds.credentials:
         return None
     try:
-        return await _resolve_actor_from_token(creds.credentials, db, settings)
+        async with request.app.state.session_factory() as db:
+            return await _resolve_actor_from_token(creds.credentials, db, settings)
     except AppError:
         return None
 

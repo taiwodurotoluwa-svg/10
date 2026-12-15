@@ -6,7 +6,13 @@ import re
 from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class StrippedModel(BaseModel):
+    """Automatically strips surrounding whitespace so blank strings fail min_length cleanly (422)."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
 
 CANONICAL_CATEGORIES: tuple[str, ...] = (
     "Foodstuffs & Groceries",
@@ -86,25 +92,25 @@ def iso_utc(dt: datetime | None) -> str | None:
 # --- Auth Requests ---
 
 
-class StudentOtpRequest(BaseModel):
+class StudentOtpRequest(StrippedModel):
     email: str = Field(..., min_length=5, max_length=255)
     matric_no: str = Field(..., min_length=6, max_length=32)
     full_name: str = Field(..., min_length=2, max_length=120)
 
 
-class StudentOtpVerifyRequest(BaseModel):
+class StudentOtpVerifyRequest(StrippedModel):
     email: str = Field(..., min_length=5, max_length=255)
     otp: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
-class SandboxLoginRequest(BaseModel):
+class SandboxLoginRequest(StrippedModel):
     role: Literal["STUDENT", "SUPPLIER", "ADMIN"]
 
 
 # --- Supply Pool Requests ---
 
 
-class CreateSupplyPoolRequest(BaseModel):
+class CreateSupplyPoolRequest(StrippedModel):
     title: str = Field(..., min_length=4, max_length=200)
     description: str = Field(..., min_length=10, max_length=2000)
     image_url: str = Field(default="", max_length=1000)
@@ -126,14 +132,14 @@ class CreateSupplyPoolRequest(BaseModel):
         return cleaned
 
 
-class ConfirmPickupRequest(BaseModel):
+class ConfirmPickupRequest(StrippedModel):
     pickup_code: str = Field(..., min_length=4, max_length=24)
 
 
 # --- Demand Pool Requests ---
 
 
-class CreateDemandRequest(BaseModel):
+class CreateDemandRequest(StrippedModel):
     raw_item_text: str = Field(..., min_length=3, max_length=300)
     quantity: int = Field(default=1, ge=1, le=50)
     target_price_kobo: int = Field(..., gt=0, le=MAX_KOBO_AMOUNT)
@@ -142,11 +148,11 @@ class CreateDemandRequest(BaseModel):
 # --- Order Requests ---
 
 
-class DisputeOrderRequest(BaseModel):
+class DisputeOrderRequest(StrippedModel):
     reason: str = Field(..., min_length=5, max_length=500)
 
 
-class RateSupplierRequest(BaseModel):
+class RateSupplierRequest(StrippedModel):
     stars: int = Field(..., ge=1, le=5)
     comment: str = Field(default="", max_length=500)
 
@@ -154,7 +160,7 @@ class RateSupplierRequest(BaseModel):
 # --- Supplier & Admin Requests ---
 
 
-class ApplySupplierRequest(BaseModel):
+class ApplySupplierRequest(StrippedModel):
     supplier_type: Literal["STUDENT_VENDOR", "CAMPUS_VENDOR"]
     business_name: str = Field(..., min_length=3, max_length=160)
     whatsapp_phone: str = Field(..., min_length=10, max_length=32)
@@ -168,20 +174,20 @@ class ApplySupplierRequest(BaseModel):
     @classmethod
     def _validate_phone(cls, val: str) -> str:
         norm = normalize_ng_phone(val)
-        if len(norm) < 10 or len(norm) > 15 or not norm.isdigit():
-            raise ValueError("Enter a valid Nigerian WhatsApp phone number (e.g. 08031234567).")
+        if not re.fullmatch(r"0[789]\d{9}", norm):
+            raise ValueError("Enter a valid 11-digit Nigerian WhatsApp number (e.g. 08031234567).")
         return norm
 
 
-class BanSupplierRequest(BaseModel):
+class BanSupplierRequest(StrippedModel):
     reason: str = Field(..., min_length=3, max_length=500)
 
 
-class ResolveDisputeRequest(BaseModel):
+class ResolveDisputeRequest(StrippedModel):
     resolution: Literal["REFUND_AND_STRIKE", "RELEASE_TO_SUPPLIER"]
     note: str = Field(default="", max_length=500)
 
 
-class ReconcilePayoutRequest(BaseModel):
+class ReconcilePayoutRequest(StrippedModel):
     action: Literal["MARK_SUCCEEDED", "MARK_RETRYABLE"]
     note: str = Field(default="", max_length=500)

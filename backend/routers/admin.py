@@ -11,13 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.deps import get_db, get_domain_port, get_novac, require_admin
 from backend.errors import AppError, ok_response
-from backend.models import EscrowLedgerEvent, SlotOrder, Supplier, SupplyPool
+from backend.models import BannedIdentifier, EscrowLedgerEvent, SlotOrder, Supplier, SupplyPool, User
 from backend.schemas import (
     BanSupplierRequest,
     ReconcilePayoutRequest,
     ResolveDisputeRequest,
     iso_utc,
     mask_external_ref,
+    normalize_ng_phone,
 )
 from backend.services.escrow import (
     ban_supplier_and_blacklist,
@@ -117,6 +118,32 @@ async def approve_supplier(
     supplier = await db.get(Supplier, supplier_id)
     if supplier is None:
         raise AppError("NOT_FOUND", "Supplier not found.", status_code=404)
+
+    # Re-verify blacklist right before approval (prevents approving an application banned while pending)
+    owner = await db.get(User, supplier.user_id)
+    ban_checks = [
+        ("BANK_ACCOUNT", f"{supplier.bank_code.strip()}:{supplier.account_number.strip()}".lower()),
+        ("PHONE", normalize_ng_phone(supplier.whatsapp_phone)),
+    ]
+    if owner is not None:
+        if owner.is_banned:
+            raise AppError("IDENTIFIER_BANNED", "Supplier owner account is banned.", status_code=403)
+        ban_checks.append(("EMAIL", owner.email.strip().lower()))
+        if owner.matric_no:
+            ban_checks.append(("MATRIC", owner.matric_no.strip().lower()))
+    for id_type, id_val in ban_checks:
+        ban_hit = await db.execute(
+            select(BannedIdentifier.id).where(
+                BannedIdentifier.identifier_type == id_type,
+                BannedIdentifier.identifier_value == id_val,
+            )
+        )
+        if ban_hit.scalar_one_or_none() is not None:
+            raise AppError(
+                "IDENTIFIER_BANNED",
+                "Cannot approve supplier because one of its identifiers is blacklisted.",
+                status_code=403,
+            )
 
     upd = await db.execute(
         update(Supplier)
