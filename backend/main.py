@@ -196,6 +196,17 @@ def create_app(
     if settings is not None:
         app.dependency_overrides[get_settings] = lambda: cfg
 
+    @app.get("/", tags=["system"])
+    async def root():
+        return ok_response(
+            {
+                "service": "OAU BulkBuy Platform API",
+                "schema_version": "1.0.2",
+                "docs": "/docs",
+                "health": "/health",
+            }
+        )
+
     @app.get("/health", tags=["system"])
     async def health():
         # P2 #18: Real DB ping so dead Postgres / exhausted pools surface immediately to Render
