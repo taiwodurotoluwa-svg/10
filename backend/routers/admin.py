@@ -191,10 +191,19 @@ async def ban_supplier(
         raise AppError("NOT_FOUND", "Supplier not found.", status_code=404)
 
     await ban_supplier_and_blacklist(db, supplier, req.reason.strip())
+    affected_res = await db.execute(
+        select(SupplyPool.id).where(
+            SupplyPool.supplier_id == supplier.id,
+            SupplyPool.status.in_(("FUNDING", "ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED")),
+        )
+    )
+    affected_active_pool_ids = [str(row[0]) for row in affected_res.all()]
     await db.commit()
     await db.refresh(supplier)
 
-    return ok_response(await build_supplier_summary(db, supplier, include_details=False))
+    summary = await build_supplier_summary(db, supplier, include_details=False)
+    summary["affected_active_pool_ids"] = affected_active_pool_ids
+    return ok_response(summary)
 
 
 @router.post("/pools/{pool_id}/reset-pickup-lock")

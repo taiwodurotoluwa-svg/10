@@ -73,6 +73,9 @@ async def _release_expired_or_unverified_matric(
 
     if allow_active_reclaim or is_expired:
         matric_owner.matric_no = None
+        matric_owner.otp_hash = None
+        matric_owner.otp_expires_at = None
+        matric_owner.otp_failed_attempts = 0
         await db.flush()
         return
 
@@ -112,16 +115,17 @@ async def verify_google_id_token(
 
     aud = str(claims.get("aud") or "").strip()
     iss = str(claims.get("iss") or "").strip()
-    if aud != expected_client_id or (iss and iss not in _GOOGLE_ISSUERS):
+    if aud != expected_client_id or iss not in _GOOGLE_ISSUERS:
         raise AppError("UNAUTHORIZED", "Google token audience or issuer mismatch.", status_code=401)
 
     exp_raw = claims.get("exp")
-    if exp_raw is not None:
-        try:
-            if int(exp_raw) <= int(datetime.now(timezone.utc).timestamp()):
-                raise AppError("UNAUTHORIZED", "Google sign-in token has expired.", status_code=401)
-        except (TypeError, ValueError) as exc:
-            raise AppError("UNAUTHORIZED", "Invalid Google token expiry claim.", status_code=401) from exc
+    if exp_raw is None or str(exp_raw).strip() == "":
+        raise AppError("UNAUTHORIZED", "Google sign-in token is missing expiry claim.", status_code=401)
+    try:
+        if int(exp_raw) <= int(datetime.now(timezone.utc).timestamp()):
+            raise AppError("UNAUTHORIZED", "Google sign-in token has expired.", status_code=401)
+    except (TypeError, ValueError) as exc:
+        raise AppError("UNAUTHORIZED", "Invalid Google token expiry claim.", status_code=401) from exc
 
     email = str(claims.get("email") or "").strip().lower()
     email_verified = str(claims.get("email_verified") or "").strip().lower() == "true"
@@ -244,8 +248,8 @@ async def google_student_auth(
             status_code=400,
         )
 
-    if user is not None and user.matric_no:
-        if user.is_verified and submitted_matric and submitted_matric != user.matric_no:
+    if user is not None and user.is_verified and user.matric_no:
+        if submitted_matric and submitted_matric != user.matric_no:
             raise AppError(
                 "INVALID_MATRIC_FORMAT",
                 "Submitted matric number does not match the verified student account for this email.",
@@ -311,6 +315,14 @@ async def request_student_otp(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
+    novac_mode = getattr(request.app.state, "novac_mode", "mock")
+    if not settings.SANDBOX_SHOW_OTP_HINT or novac_mode == "live":
+        raise AppError(
+            "AUTH_NOT_CONFIGURED",
+            "Email OTP delivery is not configured in this environment. Please sign in with OAU Google.",
+            status_code=503,
+        )
+
     client_ip = extract_client_ip(request) or "unknown"
     email = req.email.strip().lower()
     ip_limiter: SlidingWindowRateLimiter = getattr(
@@ -420,7 +432,7 @@ async def verify_student_otp(
         select(User).options(joinedload(User.supplier)).where(User.email == email)
     )
     user = res.scalar_one_or_none()
-    if user is None or not user.otp_hash or not user.otp_expires_at:
+    if user is None or not user.otp_hash or not user.otp_expires_at or not user.matric_no:
         raise AppError("OTP_INVALID_OR_EXPIRED", "Invalid or expired OTP code.", status_code=400)
 
     if user.is_banned or (user.supplier and user.supplier.status == "BANNED"):
@@ -452,7 +464,7 @@ async def verify_student_otp(
     # P1 #11: Atomic single-use OTP consumption so concurrent replay cannot succeed twice
     consume = await db.execute(
         update(User)
-        .where(User.id == user.id, User.otp_hash == expected)
+        .where(User.id == user.id, User.otp_hash == expected, User.matric_no.is_not(None))
         .values(
             is_verified=True,
             otp_hash=None,

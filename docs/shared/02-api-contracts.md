@@ -118,6 +118,7 @@ Returns `{ "ok": true, "data": { ...UserSummary } }`.
   "full_name": "Ada Okafor",
   "role": "STUDENT",
   "is_verified": true,
+  "auth_provider": "OTP",
   "supplier_id": null,
   "supplier_status": null
 }
@@ -280,7 +281,7 @@ Increments `confirmed_slots += order.quantity`. Increments `supply_pools.failed_
   ```
 
 ### `POST /api/demand-pools/requests` *(Authenticated Student — ZERO location fields!)*
-Runs AI Auto-Sorter (`Gemini Flash` w/ `2.5s` timeout → deterministic fallback), checks active `FUNDING` **Supply Pools** for an instant match, and upserts the open `DemandPool`.
+Runs AI Auto-Sorter (`Gemini Flash` w/ `4.5s` timeout → deterministic fallback), checks active `FUNDING` **Supply Pools** for an instant match, and upserts the open `DemandPool`.
 - **Request:**
   ```json
   {
@@ -401,15 +402,17 @@ Public supplier profile: `{ "ok": true, "data": { ...SupplierSummary, "top_items
   {
     "ok": true,
     "data": {
-      "pending_suppliers": [ "...PendingSupplier" ],
+      "pending_suppliers": [ "...PendingSupplier (includes owner_full_name, owner_email, owner_matric_no, owner_auth_provider, name_match)" ],
       "active_pools": [ "...SupplyPoolDetail" ],
       "disputed_pools": [ "...SupplyPoolDetail" ],
       "recent_ledger_events": [ "...EscrowLedgerEvent" ]
     }
   }
   ```
-- `POST /api/admin/suppliers/{supplier_id}/approve` — Flips `PENDING_APPROVAL → VERIFIED`.
-- `POST /api/admin/suppliers/{supplier_id}/ban` — Body `{ "reason": "..." }` → Sets `BANNED` (works on both pending and verified suppliers) + blacklists bank/phone/email/matric in `banned_identifiers`.
+- `POST /api/admin/suppliers/{supplier_id}/approve` — Re-checks `banned_identifiers`, then flips `PENDING_APPROVAL → VERIFIED`.
+- `POST /api/admin/suppliers/{supplier_id}/ban` — Body `{ "reason": "..." }` → Sets `BANNED` (works on both pending and verified suppliers), revokes live JWT, blacklists bank/phone/email/matric in `banned_identifiers`, and returns `affected_active_pool_ids[]` so Admin can trigger expiry/refund on open pools.
+- `POST /api/admin/pools/{pool_id}/reset-pickup-lock` — Resets `failed_pickup_attempts` back to `0` after 10 wrong pickup guesses and writes an `ADMIN_OVERRIDE` ledger event.
+- `POST /api/admin/pools/{pool_id}/reconcile-payout` — Body `{ "action": "MARK_SUCCEEDED" | "MARK_RETRYABLE", "note": "..." }` → Recovers a transfer frozen in `IN_PROGRESS` after an ambiguous `408`/5xx timeout and logs an `ADMIN_OVERRIDE` ledger event.
 - `POST /api/admin/pools/{pool_id}/process-expiry` — On-demand expiry trigger → executes shared refund orchestration (`target_pool_status = "EXPIRED_REFUNDED"`).
 - `POST /api/admin/pools/{pool_id}/resolve-dispute` — Body `{ "resolution": "REFUND_AND_STRIKE" | "RELEASE_TO_SUPPLIER", "note": "..." }` → executes shared refund (`DEFAULTED_REFUNDED` + strike/auto-ban at 2) OR shared payout (`RELEASE_TO_SUPPLIER`) orchestration.
 

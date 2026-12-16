@@ -87,7 +87,9 @@ def compute_name_match(student_name: str, bank_account_name: str) -> dict[str, o
     overlap = s_tokens & b_tokens
     denom = min(len(s_tokens), len(b_tokens))
     score_pct = round((len(overlap) / denom) * 100)
-    if score_pct >= 80 and len(overlap) >= 2 or (denom == 1 and len(overlap) == 1):
+    if (score_pct >= 80 and len(overlap) >= 2) or (
+        len(s_tokens) == 1 and len(b_tokens) == 1 and len(overlap) == 1
+    ):
         status = "EXACT"
     elif len(overlap) >= 1:
         status = "PARTIAL"

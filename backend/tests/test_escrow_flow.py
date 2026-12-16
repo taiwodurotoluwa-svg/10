@@ -1696,9 +1696,11 @@ async def test_r5_google_workspace_sso_anti_squat_and_nibss_name_match(tmp_path,
     from backend.routers import auth as auth_router
     from backend.schemas import compute_name_match
 
-    # 1. Order-insensitive NIBSS <-> student name-match scoring
+    # 1. Order-insensitive NIBSS <-> student name-match scoring (single-word vs multi-word MUST be PARTIAL!)
     assert compute_name_match("Oladipo Daniel Ayomide", "DANIEL OLADIPO")["status"] == "EXACT"
     assert compute_name_match("Oladipo Daniel Ayomide", "DANIEL OLADIPO")["score_pct"] == 100
+    assert compute_name_match("Adebayo", "ADEBAYO TOBI GRACE")["status"] == "PARTIAL"
+    assert compute_name_match("Kemi", "KEMI")["status"] == "EXACT"
     assert compute_name_match("Ada Okafor", "ADAORA OKAFOR")["status"] == "PARTIAL"
     assert compute_name_match("Ada Okafor", "MUSA IBRAHIM")["status"] == "MISMATCH"
     assert compute_name_match("Ada Okafor", "MUSA IBRAHIM")["score_pct"] == 0
@@ -1825,6 +1827,49 @@ async def test_r5_google_workspace_sso_anti_squat_and_nibss_name_match(tmp_path,
             assert g3.json()["data"]["needs_matric"] is False
             assert g3.json()["data"]["user"]["matric_no"] == "MEE/2023/088"
 
+            # Bug #2 regression: squatter's previously-active OTP MUST have been wiped on reclaim
+            # so they cannot verify into a matric-less STUDENT account!
+            squatter_otp = reclaimed.json()["data"]["demo_otp_hint"]
+            squatter_try = await client.post(
+                "/api/auth/student/verify-otp",
+                json={"email": "real.student@student.oauife.edu.ng", "otp": squatter_otp},
+            )
+            assert squatter_try.status_code == 400
+            assert squatter_try.json()["error"]["code"] == "OTP_INVALID_OR_EXPIRED"
+
+            # Bug #1 regression: unauthenticated attacker poisoning victim's unverified OTP row with bogus matric
+            # MUST NOT lock victim to that bogus matric when victim later signs in via Google SSO!
+            poison = await client.post(
+                "/api/auth/student/request-otp",
+                json={
+                    "email": "victim.oau@student.oauife.edu.ng",
+                    "matric_no": "ZZZ/2020/999",
+                    "full_name": "Attacker Fake Name",
+                },
+            )
+            assert poison.status_code == 200
+            fake_token_payload["current"] = {
+                "aud": cfg.GOOGLE_CLIENT_ID,
+                "iss": "https://accounts.google.com",
+                "email": "victim.oau@student.oauife.edu.ng",
+                "email_verified": "true",
+                "hd": "student.oauife.edu.ng",
+                "name": "Chisom Okafor",
+            }
+            # Without matric_no -> MUST prompt needs_matric=True (never trust unverified ZZZ/2020/999!)
+            v_g1 = await client.post("/api/auth/student/google", json={"credential": "v" * 40})
+            assert v_g1.status_code == 200
+            assert v_g1.json()["data"]["needs_matric"] is True
+            assert v_g1.json()["data"]["full_name"] == "Chisom Okafor"
+            # Submitting real matric overwrites the poisoned unverified row cleanly!
+            v_g2 = await client.post(
+                "/api/auth/student/google",
+                json={"credential": "v" * 40, "matric_no": "LAW/2023/019"},
+            )
+            assert v_g2.status_code == 200, v_g2.text
+            assert v_g2.json()["data"]["user"]["matric_no"] == "LAW/2023/019"
+            assert v_g2.json()["data"]["user"]["full_name"] == "Chisom Okafor"
+
             # 5. Admin overview includes owner_full_name + name_match on pending_suppliers
             admin_h = await _sandbox_headers(client, "ADMIN")
             ov = await client.get("/api/admin/overview", headers=admin_h)
@@ -1835,8 +1880,67 @@ async def test_r5_google_workspace_sso_anti_squat_and_nibss_name_match(tmp_path,
             assert pending[0]["owner_full_name"] == "Kunle Adewale"
             # Seeded Kunle Adewale vs ADEWALE KUNLE MOSES -> EXACT 100%!
             assert pending[0]["name_match"]["status"] == "EXACT"
+
+            # 6. Ban response includes affected_active_pool_ids for SUPPLIER_1 (Mama Tobi)
+            sup_h = await _sandbox_headers(client, "SUPPLIER")
+            sup1_id = (await client.get("/api/auth/me", headers=sup_h)).json()["data"]["supplier_id"]
+            ban_r = await client.post(
+                f"/api/admin/suppliers/{sup1_id}/ban",
+                headers=admin_h,
+                json={"reason": "Verify affected pools listed"},
+            )
+            assert ban_r.status_code == 200
+            assert POOL_RICE_ID in ban_r.json()["data"]["affected_active_pool_ids"]
     finally:
         await engine.dispose()
+
+    # 7. Bug #4: Direct unit tests of real verify_google_id_token via httpx.MockTransport
+    monkeypatch.undo()
+    from backend.errors import AppError as _AppError
+    from backend.routers.auth import verify_google_id_token as real_verify_google
+
+    cid = "1234567890-oautest.apps.googleusercontent.com"
+    future_exp = str(int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()))
+    past_exp = str(int((datetime.now(timezone.utc) - timedelta(minutes=1)).timestamp()))
+
+    def _mock_client(status: int, body: dict):
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(status, json=body))
+        )
+
+    # Valid OAU Workspace token
+    async with _mock_client(
+        200,
+        {
+            "aud": cid,
+            "iss": "https://accounts.google.com",
+            "exp": future_exp,
+            "email": "ok@student.oauife.edu.ng",
+            "email_verified": "true",
+            "hd": "student.oauife.edu.ng",
+            "name": "OK Student",
+        },
+    ) as mc:
+        ok_claims = await real_verify_google("tok", cid, http_client=mc)
+        assert ok_claims["email"] == "ok@student.oauife.edu.ng"
+
+    # Reject personal gmail (missing hd), wrong aud, missing iss, missing exp, expired exp, unverified email, 400
+    bad_cases = [
+        (400, {"error_description": "Invalid Value"}, 401),
+        (200, {"aud": "wrong", "iss": "https://accounts.google.com", "exp": future_exp, "email": "a@student.oauife.edu.ng", "email_verified": "true", "hd": "student.oauife.edu.ng"}, 401),
+        (200, {"aud": cid, "exp": future_exp, "email": "a@student.oauife.edu.ng", "email_verified": "true", "hd": "student.oauife.edu.ng"}, 401),
+        (200, {"aud": cid, "iss": "https://evil.example", "exp": future_exp, "email": "a@student.oauife.edu.ng", "email_verified": "true", "hd": "student.oauife.edu.ng"}, 401),
+        (200, {"aud": cid, "iss": "https://accounts.google.com", "email": "a@student.oauife.edu.ng", "email_verified": "true", "hd": "student.oauife.edu.ng"}, 401),
+        (200, {"aud": cid, "iss": "https://accounts.google.com", "exp": past_exp, "email": "a@student.oauife.edu.ng", "email_verified": "true", "hd": "student.oauife.edu.ng"}, 401),
+        (200, {"aud": cid, "iss": "https://accounts.google.com", "exp": future_exp, "email": "a@gmail.com", "email_verified": "true"}, 403),
+        (200, {"aud": cid, "iss": "https://accounts.google.com", "exp": future_exp, "email": "a@student.oauife.edu.ng", "email_verified": "false", "hd": "student.oauife.edu.ng"}, 403),
+    ]
+    for http_st, payload, expected_st in bad_cases:
+        async with _mock_client(http_st, payload) as mc:
+            with pytest.raises(_AppError) as ei:
+                await real_verify_google("tok", cid, http_client=mc)
+            assert ei.value.status_code == expected_st, f"Expected {expected_st} for {payload}, got {ei.value.status_code}"
+
 
 
 

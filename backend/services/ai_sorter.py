@@ -1,4 +1,4 @@
-"""Deterministic-first OAU AI Auto-Sorter with word-boundary matching (M3) & 2.5s Gemini header auth (m6)."""
+"""Deterministic-first OAU AI Auto-Sorter with word-boundary matching & configurable Gemini timeout (4.5s default)."""
 
 from __future__ import annotations
 
