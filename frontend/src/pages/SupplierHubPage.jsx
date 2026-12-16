@@ -431,7 +431,7 @@ export function SupplierHubPage() {
       const res = await apiClient.createSupplyPool({
         title: title.trim(),
         description: description.trim(),
-        image_url: imageUrl.trim() || null,
+        image_url: imageUrl.trim(),
         pickup_location: pickupLocation.trim(),
         pickup_window: pickupWindow.trim(),
         solo_price_kobo: soloKobo,

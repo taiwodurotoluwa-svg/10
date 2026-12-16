@@ -4,7 +4,11 @@ import { computeCheckoutFeeKobo, maskExternalRef } from "./formatters";
 import { canActAsBuyer, isAdminRole, isVerifiedSupplier } from "../utils/roles";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
-export const USE_MOCKS = String(import.meta.env.VITE_USE_MOCKS ?? "true").trim().toLowerCase() === "true";
+const RAW_USE_MOCKS = import.meta.env.VITE_USE_MOCKS;
+export const USE_MOCKS =
+  RAW_USE_MOCKS !== undefined && String(RAW_USE_MOCKS).trim() !== ""
+    ? String(RAW_USE_MOCKS).trim().toLowerCase() === "true"
+    : !import.meta.env.VITE_API_BASE_URL;
 
 // Persist JWT & active user in localStorage so Novac external redirect + return to /payment/callback never loses auth.
 const TOKEN_KEY = "oau_bulkbuy_access_token";
