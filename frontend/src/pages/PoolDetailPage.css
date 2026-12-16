@@ -182,28 +182,6 @@
   gap: 8px;
 }
 
-.ledger-list {
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ledger-item {
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-canvas);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-}
-
 /* Sticky Checkout Column */
 .checkout-card {
   position: sticky;

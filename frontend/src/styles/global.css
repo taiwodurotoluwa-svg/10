@@ -230,6 +230,19 @@ textarea {
   border-color: var(--status-danger-border);
 }
 
+.toast-banner {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
+  color: var(--status-success);
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 /* Forms */
 .form-field {
   display: flex;
@@ -453,6 +466,29 @@ textarea {
   font-weight: 700;
   font-size: 14px;
   color: var(--ink-primary);
+}
+
+/* Shared Escrow Ledger List */
+.ledger-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ledger-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
 }
 
 @media (max-width: 640px) {

@@ -55,14 +55,13 @@ export function LoginPage() {
         <section className="login-card" aria-label="Sign in">
           <h2 className="login-card-title">Sign in to continue</h2>
           <p className="login-card-sub">
-            Verify your <span className="mono">@student.oauife.edu.ng</span> email to unlock
-            campus pools, demand requests, and pickup passes.
+            Use your <span className="mono">@student.oauife.edu.ng</span> email to join campus
+            pools, track orders, and access pickup passes.
           </p>
 
           <StudentAuthForm
             idPrefix="login-auth"
             verifyButtonLabel="Verify & Enter Marketplace"
-            showSandboxNote
           />
         </section>
       </div>

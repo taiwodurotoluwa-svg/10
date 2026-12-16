@@ -145,7 +145,7 @@ export function PoolDetailPage() {
         ? "Pool Full"
         : isPoolOwner
           ? "You Own This Pool"
-          : "Switch to Student Role to Join";
+          : "Student Account Required to Join";
 
   const imgFailed = Boolean(pool.image_url) && failedImgUrl === pool.image_url;
   const supplier = pool.supplier || {};

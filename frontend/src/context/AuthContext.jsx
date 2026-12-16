@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   apiClient,
   clearAuthSession,
@@ -18,37 +18,44 @@ export function AuthProvider({ children }) {
   const [switchingRole, setSwitchingRole] = useState(false);
   const authReqSeqRef = useRef(0);
 
-  useEffect(() => {
+  const refreshSession = useCallback(async () => {
     const existingToken = getStoredToken();
     if (!existingToken) {
       setAuthChecked(true);
-      return;
+      return null;
     }
 
     const seq = ++authReqSeqRef.current;
-    (async () => {
-      try {
-        const res = await apiClient.getMe();
-        if (seq !== authReqSeqRef.current) return;
+    try {
+      const res = await apiClient.getMe();
+      if (seq !== authReqSeqRef.current) return null;
 
-        if (res.ok) {
-          setUser(res.data);
-          setToken(getStoredToken());
-        } else if (res.status === 401 || res.error?.code === "UNAUTHORIZED") {
-          clearAuthSession();
-          setUser(null);
-          setToken("");
-        }
-        // Keep stored session on transient 5xx / NETWORK_ERROR so /payment/callback can retry.
-      } finally {
-        if (seq === authReqSeqRef.current) {
-          setAuthChecked(true);
-        }
+      if (res.ok) {
+        setUser(res.data);
+        setToken(getStoredToken());
+        return res.data;
       }
-    })();
+      if (res.status === 401 || res.error?.code === "UNAUTHORIZED") {
+        clearAuthSession();
+        setUser(null);
+        setToken("");
+      }
+      return null;
+    } finally {
+      if (seq === authReqSeqRef.current) {
+        setAuthChecked(true);
+      }
+    }
   }, []);
 
-  async function switchSandboxRole(role) {
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  const openAuthModal = useCallback(() => setAuthModalOpen(true), []);
+  const closeAuthModal = useCallback(() => setAuthModalOpen(false), []);
+
+  const switchSandboxRole = useCallback(async (role) => {
     const seq = ++authReqSeqRef.current;
     setSwitchingRole(true);
     try {
@@ -63,23 +70,23 @@ export function AuthProvider({ children }) {
         setSwitchingRole(false);
       }
     }
-  }
+  }, []);
 
-  function applyVerifiedSession(accessToken, nextUser) {
+  const applyVerifiedSession = useCallback((accessToken, nextUser) => {
     authReqSeqRef.current += 1;
     saveAuthSession(accessToken, nextUser);
     setToken(accessToken);
     setUser(nextUser);
     setAuthModalOpen(false);
-  }
+  }, []);
 
-  function logout() {
+  const logout = useCallback(() => {
     authReqSeqRef.current += 1;
     clearAuthSession();
     setToken("");
     setUser(null);
     setAuthModalOpen(false);
-  }
+  }, []);
 
   const isVerifiedSupplier = checkVerifiedSupplier(user);
   const isAdmin = isAdminRole(user);
@@ -97,8 +104,9 @@ export function AuthProvider({ children }) {
         canBuy,
         switchingRole,
         authModalOpen,
-        openAuthModal: () => setAuthModalOpen(true),
-        closeAuthModal: () => setAuthModalOpen(false),
+        openAuthModal,
+        closeAuthModal,
+        refreshSession,
         switchSandboxRole,
         applyVerifiedSession,
         logout,

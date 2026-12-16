@@ -116,6 +116,8 @@ const mockDb = {
   topSuppliers: clone(marketplaceSeed.top_suppliers),
   pendingSuppliers: clone(marketplaceSeed.pending_suppliers_admin),
   recentLedgerEvents: clone(marketplaceSeed.admin_overview_mock.recent_ledger_events),
+  supplierRevenueKobo: marketplaceSeed.supplier_dashboard_mock?.total_revenue_kobo || 0,
+  appliedSupplierByUser: {},
   pendingOtp: null,
 };
 
@@ -518,9 +520,17 @@ export const apiClient = {
     }
 
     const actor = getStoredUser();
+    const PUBLIC_MARKET_STATUSES = new Set([
+      "FUNDING",
+      "ESCROWED_LOCKED",
+      "READY_FOR_PICKUP",
+      "SETTLED",
+    ]);
     let base = mockDb.supplyPools.map((p) => withActorPoolActions(p, actor));
     if (status) {
       base = base.filter((p) => p.status === status);
+    } else if (!isAdminRole(actor)) {
+      base = base.filter((p) => PUBLIC_MARKET_STATUSES.has(p.status));
     }
     if (search) {
       const q = search.toLowerCase();
@@ -678,7 +688,12 @@ export const apiClient = {
     if (!USE_MOCKS) {
       return requestLive("/api/suppliers/top");
     }
-    return { ok: true, data: { items: clone(mockDb.topSuppliers) } };
+    return {
+      ok: true,
+      data: {
+        items: clone(mockDb.topSuppliers.filter((s) => s.status === "VERIFIED")),
+      },
+    };
   },
 
   async getBanks() {
@@ -727,6 +742,8 @@ export const apiClient = {
     const pendingOrder = {
       id: order_id,
       user_id: actor.id,
+      student_name: actor.full_name || "OAU Student",
+      student_matric_no: actor.matric_no || null,
       supply_pool_id: pool.id,
       pool_title: pool.title,
       pool_status: pool.status,
@@ -847,5 +864,716 @@ export const apiClient = {
     } finally {
       inFlightVerifies.delete(cleanRef);
     }
+  },
+
+  // --- Orders: Dispute & Rating (P4) ---
+  async reportOrderDispute(orderId, reason) {
+    const cleanReason = String(reason || "").trim();
+    if (!USE_MOCKS) {
+      return requestLive(`/api/orders/${encodeURIComponent(orderId)}/dispute`, {
+        method: "POST",
+        body: JSON.stringify({ reason: cleanReason }),
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!actor || !canActAsBuyer(actor)) {
+      return mockError("FORBIDDEN", "Only the owning student can report an issue.", 403);
+    }
+    if (cleanReason.length < 5) {
+      return mockError("VALIDATION_ERROR", "Please describe the issue (at least 5 characters).");
+    }
+
+    const order = mockDb.studentOrders.find((o) => o.id === orderId);
+    if (!order) return mockError("NOT_FOUND", "Order not found.", 404);
+    if (order.status !== "PAID_IN_ESCROW") {
+      return mockError("FORBIDDEN", `Order in status ${order.status} cannot be disputed.`, 409);
+    }
+
+    const pool = mockDb.supplyPools.find((p) => p.id === order.supply_pool_id);
+    if (
+      pool &&
+      !["ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED"].includes(pool.status)
+    ) {
+      return mockError(
+        "FORBIDDEN",
+        `Pool in status ${pool.status} cannot be disputed.`,
+        409
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    order.status = "DISPUTED";
+    order.dispute_reason = cleanReason;
+    order.pool_status = "DISPUTED";
+    saveMockOrderCache(order);
+
+    if (pool) {
+      pool.status = "DISPUTED";
+      pool.disputed_slots = (pool.disputed_slots || 0) + order.quantity;
+      const evt = {
+        id: `evt_disp_${Date.now()}`,
+        supply_pool_id: pool.id,
+        event_type: "DISPUTE_FREEZE",
+        amount_kobo: order.unit_price_kobo * order.quantity,
+        external_ref: `DISP-${order.id.slice(0, 8).toUpperCase()}`,
+        created_at: nowIso,
+      };
+      pool.escrow_ledger = [evt, ...(pool.escrow_ledger || [])];
+      mockDb.recentLedgerEvents.unshift(evt);
+    }
+
+    return { ok: true, data: withActorOrderActions(order, actor) };
+  },
+
+  async rateOrderSupplier(orderId, { stars, comment }) {
+    const ratingStars = Math.min(5, Math.max(1, Math.round(Number(stars) || 5)));
+    const cleanComment = String(comment || "").trim();
+    if (!USE_MOCKS) {
+      return requestLive(`/api/orders/${encodeURIComponent(orderId)}/rate`, {
+        method: "POST",
+        body: JSON.stringify({ stars: ratingStars, comment: cleanComment }),
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!actor || !canActAsBuyer(actor)) {
+      return mockError("FORBIDDEN", "Only verified buyers can rate suppliers.", 403);
+    }
+
+    const order = mockDb.studentOrders.find((o) => o.id === orderId);
+    if (!order) return mockError("NOT_FOUND", "Order not found.", 404);
+    const actions = computeOrderAllowedActions(order, actor);
+    if (!actions.can_rate_supplier) {
+      return mockError(
+        "RATING_NOT_ALLOWED",
+        "You can only rate once after confirming pickup (or on a paid defaulted pool).",
+        409
+      );
+    }
+
+    order._rated = true;
+    saveMockOrderCache(order);
+
+    const sup = mockDb.topSuppliers.find((s) => s.id === order.supplier_id);
+    let nextAvg = 5.0;
+    if (sup) {
+      const totalStars = (sup.avg_rating || 0) * (sup.reviews_count || 0) + ratingStars;
+      sup.reviews_count = (sup.reviews_count || 0) + 1;
+      sup.avg_rating = Number((totalStars / sup.reviews_count).toFixed(2));
+      nextAvg = sup.avg_rating;
+      sup.reviews = [
+        {
+          id: `rev_mock_${Date.now()}`,
+          student_name: actor.full_name || "OAU Student",
+          stars: ratingStars,
+          comment: cleanComment || "Smooth campus bulk pickup!",
+          created_at: new Date().toISOString(),
+        },
+        ...(sup.reviews || []),
+      ];
+    }
+
+    return {
+      ok: true,
+      data: {
+        id: `rat_mock_${Date.now()}`,
+        stars: ratingStars,
+        comment: cleanComment,
+        supplier_avg_rating: nextAvg,
+      },
+    };
+  },
+
+  // --- Supplier Onboarding, Dashboard & Pool Ops (P4) ---
+  async verifyBankAccount({ bank_code, account_number }) {
+    const cleanCode = String(bank_code || "").trim();
+    const cleanAcct = String(account_number || "").trim();
+    if (!USE_MOCKS) {
+      return requestLive("/api/payments/banks/verify", {
+        method: "POST",
+        body: JSON.stringify({ bank_code: cleanCode, account_number: cleanAcct }),
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!actor) return mockError("UNAUTHORIZED", "Please sign in first.", 401);
+    if (!/^\d{10}$/.test(cleanAcct)) {
+      return mockError("VALIDATION_ERROR", "Account number must be exactly 10 digits.");
+    }
+    if (!cleanCode) {
+      return mockError("VALIDATION_ERROR", "Please select a Nigerian bank.");
+    }
+
+    const bank = banksSeed.find((b) => b.bank_code === cleanCode);
+    const ownerName = (actor.full_name || "ADEYEMI TOBI GRACE").toUpperCase();
+    return {
+      ok: true,
+      data: {
+        bank_code: cleanCode,
+        bank_name: bank?.bank_name || "Nigerian Bank",
+        account_number: cleanAcct,
+        verified_account_name: ownerName,
+      },
+    };
+  },
+
+  async applyAsSupplier(payload) {
+    if (!USE_MOCKS) {
+      return requestLive("/api/suppliers/apply", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!actor) return mockError("UNAUTHORIZED", "Please sign in first.", 401);
+    if (isAdminRole(actor)) {
+      return mockError("FORBIDDEN", "Admin accounts cannot apply as suppliers.", 403);
+    }
+
+    const verifiedName = (actor.full_name || "OAU VENDOR").toUpperCase();
+    const pendingProfile = {
+      id: `sup_pending_${Date.now()}`,
+      supplier_type: payload.supplier_type,
+      business_name: String(payload.business_name || "").trim(),
+      whatsapp_phone: String(payload.whatsapp_phone || "").trim(),
+      campus_landmark: String(payload.campus_landmark || "").trim(),
+      bank_code: payload.bank_code,
+      bank_name: payload.bank_name,
+      account_number: payload.account_number,
+      verified_account_name: verifiedName,
+      status: "PENDING_APPROVAL",
+      bank_verified: true,
+      created_at: new Date().toISOString(),
+    };
+
+    mockDb.appliedSupplierByUser[actor.id] = pendingProfile;
+    mockDb.pendingSuppliers.unshift(pendingProfile);
+    return { ok: true, data: clone(pendingProfile) };
+  },
+
+  async getMySupplierDashboard() {
+    if (!USE_MOCKS) {
+      return requestLive("/api/suppliers/me/dashboard");
+    }
+
+    const actor = getStoredUser();
+    if (!actor) return mockError("UNAUTHORIZED", "Please sign in first.", 401);
+
+    if (!actor.supplier_id) {
+      const pending = mockDb.appliedSupplierByUser[actor.id];
+      if (pending) {
+        return {
+          ok: true,
+          data: {
+            supplier: clone(pending),
+            total_revenue_kobo: 0,
+            pending_escrow_kobo: 0,
+            owned_pools: [],
+          },
+        };
+      }
+      return mockError("NOT_FOUND", "No supplier profile linked to your account yet.", 404);
+    }
+
+    const supplier =
+      mockDb.topSuppliers.find((s) => s.id === actor.supplier_id) || mockDb.topSuppliers[0];
+    const ownedPools = mockDb.supplyPools
+      .filter((p) => p.supplier?.id === actor.supplier_id)
+      .map((p) => withActorPoolActions(p, actor));
+
+    const pendingEscrowKobo = ownedPools
+      .filter((p) =>
+        ["FUNDING", "ESCROWED_LOCKED", "READY_FOR_PICKUP", "DISPUTED"].includes(p.status)
+      )
+      .reduce((sum, p) => sum + (p.slot_price_kobo || 0) * (p.paid_slots || 0), 0);
+
+    return {
+      ok: true,
+      data: {
+        supplier: clone(supplier),
+        total_revenue_kobo: mockDb.supplierRevenueKobo,
+        pending_escrow_kobo: pendingEscrowKobo,
+        owned_pools: ownedPools,
+      },
+    };
+  },
+
+  async createSupplyPool(payload) {
+    if (!USE_MOCKS) {
+      return requestLive("/api/supply-pools", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!actor || !isVerifiedSupplier(actor)) {
+      return mockError("FORBIDDEN", "Only verified suppliers can publish supply pools.", 403);
+    }
+
+    const sorted = classifyMockDemand(`${payload.title} ${payload.description}`);
+    const soloKobo = Math.round(Number(payload.solo_price_kobo) || 0);
+    const slotKobo = Math.round(Number(payload.slot_price_kobo) || 0);
+    if (slotKobo <= 0 || slotKobo >= soloKobo) {
+      return mockError(
+        "VALIDATION_ERROR",
+        "Bulk slot price must be greater than ₦0 and lower than solo price."
+      );
+    }
+
+    const minSlots = Math.max(1, Math.floor(Number(payload.min_slots) || 1));
+    const maxSlots = Math.max(minSlots, Math.floor(Number(payload.max_slots) || minSlots));
+    const savingsKobo = soloKobo - slotKobo;
+    const savingsPct = Math.round((savingsKobo / soloKobo) * 100);
+    const supplier =
+      mockDb.topSuppliers.find((s) => s.id === actor.supplier_id) || mockDb.topSuppliers[0];
+
+    const newPool = {
+      id: `pool_mock_${Date.now()}`,
+      title: String(payload.title || "").trim(),
+      description: String(payload.description || "").trim(),
+      category: sorted.category,
+      normalized_item_key: sorted.normalized_item_key,
+      image_url: String(payload.image_url || "").trim(),
+      pickup_location: String(payload.pickup_location || "").trim(),
+      pickup_window: String(payload.pickup_window || "").trim(),
+      solo_price_kobo: soloKobo,
+      slot_price_kobo: slotKobo,
+      fee_kobo: computeCheckoutFeeKobo(slotKobo, 1),
+      savings_kobo: savingsKobo,
+      savings_pct: savingsPct,
+      min_slots: minSlots,
+      max_slots: maxSlots,
+      paid_slots: 0,
+      confirmed_slots: 0,
+      disputed_slots: 0,
+      status: "FUNDING",
+      payout_status: "NONE",
+      funding_deadline: new Date(
+        Date.now() + (Number(payload.funding_deadline_hours) || 48) * 3600 * 1000
+      ).toISOString(),
+      payout_reference: null,
+      failed_pickup_attempts: 0,
+      supplier: clone(supplier),
+      escrow_ledger: [],
+    };
+
+    mockDb.supplyPools.unshift(newPool);
+
+    if (payload.demand_pool_id) {
+      const demand = mockDb.demandPools.find((d) => d.id === payload.demand_pool_id);
+      if (demand && demand.status === "OPEN") {
+        demand.status = "CONVERTED_TO_SUPPLY";
+        demand.converted_supply_pool_id = newPool.id;
+      }
+    }
+
+    return {
+      ok: true,
+      data: {
+        ...withActorPoolActions(newPool, actor),
+        ai_source: sorted.ai_source,
+      },
+    };
+  },
+
+  async markPoolReady(poolId) {
+    if (!USE_MOCKS) {
+      return requestLive(`/api/supply-pools/${encodeURIComponent(poolId)}/mark-ready`, {
+        method: "POST",
+      });
+    }
+
+    const actor = getStoredUser();
+    const pool = mockDb.supplyPools.find((p) => p.id === poolId);
+    if (!pool) return mockError("NOT_FOUND", "Supply pool not found.", 404);
+    if (!isVerifiedSupplier(actor) || pool.supplier?.id !== actor.supplier_id) {
+      return mockError("FORBIDDEN", "You do not own this supply pool.", 403);
+    }
+    if (pool.status !== "ESCROWED_LOCKED" || (pool.disputed_slots || 0) > 0) {
+      return mockError("POOL_NOT_JOINABLE", "Pool must be Escrowed with zero disputes.", 409);
+    }
+    pool.status = "READY_FOR_PICKUP";
+    for (const o of mockDb.studentOrders) {
+      if (o.supply_pool_id === pool.id) {
+        o.pool_status = "READY_FOR_PICKUP";
+        saveMockOrderCache(o);
+      }
+    }
+    return { ok: true, data: withActorPoolActions(pool, actor) };
+  },
+
+  async confirmPickupCode(poolId, pickup_code) {
+    const cleanCode = String(pickup_code || "").trim().toUpperCase();
+    if (!USE_MOCKS) {
+      return requestLive(`/api/supply-pools/${encodeURIComponent(poolId)}/confirm-pickup`, {
+        method: "POST",
+        body: JSON.stringify({ pickup_code: cleanCode }),
+      });
+    }
+
+    const actor = getStoredUser();
+    const pool = mockDb.supplyPools.find((p) => p.id === poolId);
+    if (!pool) return mockError("NOT_FOUND", "Supply pool not found.", 404);
+    if (!isVerifiedSupplier(actor) || pool.supplier?.id !== actor.supplier_id) {
+      return mockError("FORBIDDEN", "You do not own this supply pool.", 403);
+    }
+    if (pool.status !== "READY_FOR_PICKUP") {
+      return mockError("POOL_NOT_JOINABLE", "Pool must be Ready for Pickup.", 409);
+    }
+    if ((pool.failed_pickup_attempts || 0) >= 10) {
+      return mockError(
+        "PICKUP_CODE_LOCKED",
+        "Too many wrong pickup codes entered. Contact Admin to unlock.",
+        423
+      );
+    }
+
+    const order = mockDb.studentOrders.find(
+      (o) =>
+        o.supply_pool_id === pool.id &&
+        o.status === "PAID_IN_ESCROW" &&
+        String(o.pickup_code || "").toUpperCase() === cleanCode
+    );
+
+    if (!order) {
+      pool.failed_pickup_attempts = (pool.failed_pickup_attempts || 0) + 1;
+      if (pool.failed_pickup_attempts >= 10) {
+        return mockError(
+          "PICKUP_CODE_LOCKED",
+          "Too many wrong pickup codes entered. Contact Admin to unlock.",
+          423
+        );
+      }
+      return mockError(
+        "INVALID_PICKUP_CODE",
+        `Invalid or already-used pickup code (${pool.failed_pickup_attempts}/10 attempts).`,
+        400
+      );
+    }
+
+    order.status = "CONFIRMED_RECEIVED";
+    order.confirmed_at = new Date().toISOString();
+    saveMockOrderCache(order);
+    pool.confirmed_slots = (pool.confirmed_slots || 0) + order.quantity;
+
+    const ratio = pool.paid_slots > 0 ? pool.confirmed_slots / pool.paid_slots : 0;
+    const payoutEligible = pool.paid_slots <= 2 ? ratio >= 1 : ratio >= 0.7;
+
+    return {
+      ok: true,
+      data: {
+        slot_order_id: order.id,
+        student_name: order.student_name || "Ada Okafor",
+        student_matric_no: order.student_matric_no ?? "CSC/2023/045",
+        quantity: order.quantity,
+        confirmed_slots: pool.confirmed_slots,
+        paid_slots: pool.paid_slots,
+        payout_eligible: payoutEligible,
+        pool_status: pool.status,
+      },
+    };
+  },
+
+  async releasePoolPayout(poolId) {
+    if (!USE_MOCKS) {
+      return requestLive(`/api/payments/pools/${encodeURIComponent(poolId)}/release`, {
+        method: "POST",
+      });
+    }
+
+    const actor = getStoredUser();
+    const pool = mockDb.supplyPools.find((p) => p.id === poolId);
+    if (!pool) return mockError("NOT_FOUND", "Supply pool not found.", 404);
+    const actions = computePoolAllowedActions(pool, actor);
+    if (!actions.can_trigger_payout) {
+      return mockError(
+        "PAYOUT_NOT_ELIGIBLE",
+        "Pool needs >=70% confirmed pickups (100% if <=2 slots) and 0 disputes.",
+        409
+      );
+    }
+
+    const payoutAmountKobo = pool.slot_price_kobo * pool.paid_slots;
+    const payoutRef = `PO-${pool.id.slice(0, 12).toUpperCase()}`;
+    const nowIso = new Date().toISOString();
+    pool.status = "SETTLED";
+    pool.payout_status = "SUCCEEDED";
+    pool.payout_reference = payoutRef;
+    mockDb.supplierRevenueKobo += payoutAmountKobo;
+
+    const evt = {
+      id: `evt_pay_${Date.now()}`,
+      supply_pool_id: pool.id,
+      event_type: "PAYOUT_SUPPLIER",
+      amount_kobo: payoutAmountKobo,
+      external_ref: maskExternalRef(payoutRef),
+      created_at: nowIso,
+    };
+    pool.escrow_ledger = [evt, ...(pool.escrow_ledger || [])];
+    mockDb.recentLedgerEvents.unshift(evt);
+
+    for (const o of mockDb.studentOrders) {
+      if (o.supply_pool_id === pool.id) {
+        o.pool_status = "SETTLED";
+        saveMockOrderCache(o);
+      }
+    }
+
+    return {
+      ok: true,
+      data: {
+        supply_pool_id: pool.id,
+        payout_reference: payoutRef,
+        payout_status: "SUCCEEDED",
+        pool_status: "SETTLED",
+        simulated_sandbox_fallback: false,
+      },
+    };
+  },
+
+  // --- Admin Moderation & Escrow Controls (P4) ---
+  async getAdminOverview() {
+    if (!USE_MOCKS) {
+      return requestLive("/api/admin/overview");
+    }
+
+    const actor = getStoredUser();
+    if (!isAdminRole(actor)) {
+      return mockError("FORBIDDEN", "Admin access required.", 403);
+    }
+
+    return {
+      ok: true,
+      data: {
+        pending_suppliers: clone(
+          mockDb.pendingSuppliers.filter((s) => s.status === "PENDING_APPROVAL")
+        ),
+        active_pools: mockDb.supplyPools
+          .filter((p) => ["FUNDING", "ESCROWED_LOCKED", "READY_FOR_PICKUP"].includes(p.status))
+          .map((p) => withActorPoolActions(p, actor)),
+        disputed_pools: mockDb.supplyPools
+          .filter((p) => p.status === "DISPUTED")
+          .map((p) => withActorPoolActions(p, actor)),
+        recent_ledger_events: clone(mockDb.recentLedgerEvents.slice(0, 25)),
+      },
+    };
+  },
+
+  async approveSupplier(supplierId) {
+    if (!USE_MOCKS) {
+      return requestLive(`/api/admin/suppliers/${encodeURIComponent(supplierId)}/approve`, {
+        method: "POST",
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!isAdminRole(actor)) return mockError("FORBIDDEN", "Admin access required.", 403);
+    const sup = mockDb.pendingSuppliers.find((s) => s.id === supplierId);
+    if (!sup || sup.status !== "PENDING_APPROVAL") {
+      return mockError("NOT_FOUND", "Pending supplier application not found.", 404);
+    }
+    sup.status = "VERIFIED";
+    mockDb.topSuppliers.push({
+      ...clone(sup),
+      strikes_count: 0,
+      avg_rating: 5.0,
+      reviews_count: 0,
+      fulfilled_pools_count: 0,
+      defaulted_pools_count: 0,
+      fulfillment_rate_pct: 100,
+      total_units_sold: 0,
+      unique_students_served: 0,
+      top_items_sold: [],
+      reviews: [],
+    });
+    return { ok: true, data: clone(sup) };
+  },
+
+  async banSupplier(supplierId, reason) {
+    const cleanReason = String(reason || "").trim() || "Violated campus escrow trust rules";
+    if (!USE_MOCKS) {
+      return requestLive(`/api/admin/suppliers/${encodeURIComponent(supplierId)}/ban`, {
+        method: "POST",
+        body: JSON.stringify({ reason: cleanReason }),
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!isAdminRole(actor)) return mockError("FORBIDDEN", "Admin access required.", 403);
+    const sup =
+      mockDb.pendingSuppliers.find((s) => s.id === supplierId) ||
+      mockDb.topSuppliers.find((s) => s.id === supplierId);
+    if (!sup) return mockError("NOT_FOUND", "Supplier not found.", 404);
+    sup.status = "BANNED";
+    return { ok: true, data: clone(sup) };
+  },
+
+  async processPoolExpiry(poolId) {
+    if (!USE_MOCKS) {
+      return requestLive(`/api/admin/pools/${encodeURIComponent(poolId)}/process-expiry`, {
+        method: "POST",
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!isAdminRole(actor)) return mockError("FORBIDDEN", "Admin access required.", 403);
+    const pool = mockDb.supplyPools.find((p) => p.id === poolId);
+    if (!pool) return mockError("NOT_FOUND", "Supply pool not found.", 404);
+    if (pool.status !== "FUNDING") {
+      return mockError("PAYOUT_NOT_ELIGIBLE", "Only FUNDING pools can expire for refund.", 409);
+    }
+
+    let refundedCount = 0;
+    const nowIso = new Date().toISOString();
+    for (const o of mockDb.studentOrders) {
+      if (o.supply_pool_id === pool.id && o.status === "PAID_IN_ESCROW") {
+        o.status = "REFUNDED";
+        o.refunded_at = nowIso;
+        o.pool_status = "EXPIRED_REFUNDED";
+        saveMockOrderCache(o);
+        refundedCount += 1;
+      }
+    }
+
+    pool.status = "EXPIRED_REFUNDED";
+    const evt = {
+      id: `evt_exp_${Date.now()}`,
+      supply_pool_id: pool.id,
+      event_type: "REFUND_BUYER",
+      amount_kobo: pool.slot_price_kobo * pool.paid_slots,
+      external_ref: `EXP-${pool.id.slice(0, 8).toUpperCase()}`,
+      created_at: nowIso,
+    };
+    pool.escrow_ledger = [evt, ...(pool.escrow_ledger || [])];
+    mockDb.recentLedgerEvents.unshift(evt);
+
+    return {
+      ok: true,
+      data: {
+        supply_pool_id: pool.id,
+        refunded_count: refundedCount || pool.paid_slots,
+        failed_count: 0,
+        pool_status: "EXPIRED_REFUNDED",
+      },
+    };
+  },
+
+  async resolvePoolDispute(poolId, { resolution, note = "" }) {
+    if (!USE_MOCKS) {
+      return requestLive(`/api/admin/pools/${encodeURIComponent(poolId)}/resolve-dispute`, {
+        method: "POST",
+        body: JSON.stringify({ resolution, note: String(note || "").trim() }),
+      });
+    }
+
+    const actor = getStoredUser();
+    if (!isAdminRole(actor)) return mockError("FORBIDDEN", "Admin access required.", 403);
+    const pool = mockDb.supplyPools.find((p) => p.id === poolId);
+    if (!pool) return mockError("NOT_FOUND", "Supply pool not found.", 404);
+    if (pool.status !== "DISPUTED") {
+      return mockError("PAYOUT_NOT_ELIGIBLE", "Pool must be in DISPUTED status.", 409);
+    }
+
+    const nowIso = new Date().toISOString();
+    if (resolution === "RELEASE_TO_SUPPLIER") {
+      const amt = pool.slot_price_kobo * pool.paid_slots;
+      const payoutRef = `PO-${pool.id.slice(0, 12).toUpperCase()}`;
+      pool.status = "SETTLED";
+      pool.payout_status = "SUCCEEDED";
+      pool.payout_reference = payoutRef;
+      pool.disputed_slots = 0;
+      mockDb.supplierRevenueKobo += amt;
+      for (const o of mockDb.studentOrders) {
+        if (o.supply_pool_id === pool.id) {
+          o.pool_status = "SETTLED";
+          if (o.status === "DISPUTED") o.status = "PAID_IN_ESCROW";
+          saveMockOrderCache(o);
+        }
+      }
+      const evt = {
+        id: `evt_res_${Date.now()}`,
+        supply_pool_id: pool.id,
+        event_type: "PAYOUT_SUPPLIER",
+        amount_kobo: amt,
+        external_ref: maskExternalRef(payoutRef),
+        created_at: nowIso,
+      };
+      pool.escrow_ledger = [evt, ...(pool.escrow_ledger || [])];
+      mockDb.recentLedgerEvents.unshift(evt);
+      return {
+        ok: true,
+        data: {
+          resolution,
+          supply_pool_id: pool.id,
+          payout_status: "SUCCEEDED",
+          pool_status: "SETTLED",
+        },
+      };
+    }
+
+    let refundedCount = 0;
+    for (const o of mockDb.studentOrders) {
+      if (
+        o.supply_pool_id === pool.id &&
+        (o.status === "PAID_IN_ESCROW" || o.status === "DISPUTED")
+      ) {
+        o.status = "REFUNDED";
+        o.refunded_at = nowIso;
+        o.pool_status = "DEFAULTED_REFUNDED";
+        saveMockOrderCache(o);
+        refundedCount += 1;
+      }
+    }
+    pool.status = "DEFAULTED_REFUNDED";
+
+    const sup = mockDb.topSuppliers.find((s) => s.id === pool.supplier?.id);
+    if (sup) {
+      sup.strikes_count = (sup.strikes_count || 0) + 1;
+      if (sup.strikes_count >= 2) sup.status = "BANNED";
+      if (pool.supplier) {
+        pool.supplier.strikes_count = sup.strikes_count;
+        pool.supplier.status = sup.status;
+      }
+    }
+
+    const evt = {
+      id: `evt_def_${Date.now()}`,
+      supply_pool_id: pool.id,
+      event_type: "REFUND_BUYER",
+      amount_kobo: pool.slot_price_kobo * pool.paid_slots,
+      external_ref: `DEF-${pool.id.slice(0, 8).toUpperCase()}`,
+      created_at: nowIso,
+    };
+    pool.escrow_ledger = [evt, ...(pool.escrow_ledger || [])];
+    mockDb.recentLedgerEvents.unshift(evt);
+
+    return {
+      ok: true,
+      data: {
+        resolution,
+        supply_pool_id: pool.id,
+        refunded_count: refundedCount,
+        pool_status: "DEFAULTED_REFUNDED",
+        supplier_strikes_count: sup?.strikes_count || 1,
+        supplier_status: sup?.status || "VERIFIED",
+      },
+    };
+  },
+
+  async resetPickupLock(poolId) {
+    if (!USE_MOCKS) {
+      return requestLive(`/api/admin/pools/${encodeURIComponent(poolId)}/reset-pickup-lock`, {
+        method: "POST",
+      });
+    }
+    const actor = getStoredUser();
+    if (!isAdminRole(actor)) return mockError("FORBIDDEN", "Admin access required.", 403);
+    const pool = mockDb.supplyPools.find((p) => p.id === poolId);
+    if (!pool) return mockError("NOT_FOUND", "Supply pool not found.", 404);
+    pool.failed_pickup_attempts = 0;
+    return { ok: true, data: { supply_pool_id: pool.id, failed_pickup_attempts: 0 } };
   },
 };

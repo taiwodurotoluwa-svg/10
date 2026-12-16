@@ -6,22 +6,28 @@ import "./AuthModal.css";
 
 function AuthModalContent({ user, closeAuthModal, logout }) {
   const closeBtnRef = useRef(null);
+  const onCloseRef = useRef(closeAuthModal);
+  onCloseRef.current = closeAuthModal;
 
   useEffect(() => {
+    const previouslyFocused = document.activeElement;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     closeBtnRef.current?.focus();
 
     function onKeyDown(e) {
-      if (e.key === "Escape") closeAuthModal();
+      if (e.key === "Escape") onCloseRef.current();
     }
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
+      if (previouslyFocused instanceof HTMLElement) {
+        previouslyFocused.focus();
+      }
     };
-  }, [closeAuthModal]);
+  }, []);
 
   return (
     <div
@@ -37,11 +43,11 @@ function AuthModalContent({ user, closeAuthModal, logout }) {
         <div className="auth-modal-header">
           <div>
             <h2 id="auth-modal-heading" className="auth-modal-title">
-              OAU Student Verification
+              Account &amp; Verification
             </h2>
             <p className="auth-modal-sub">
-              Verify with your <span className="mono">@student.oauife.edu.ng</span> email + matric
-              number, or use the 1-click Judge Sandbox.
+              Sign in with your <span className="mono">@student.oauife.edu.ng</span> email and
+              matric number.
             </p>
           </div>
           <button

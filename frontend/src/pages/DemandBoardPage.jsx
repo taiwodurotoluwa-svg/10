@@ -83,7 +83,7 @@ export function DemandBoardPage() {
               Request an Item
             </button>
           ) : (
-            <span className="form-hint">Switch to Student to post an item request.</span>
+            <span className="form-hint">Student account required to request items.</span>
           )}
         </div>
       </section>
