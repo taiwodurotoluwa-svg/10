@@ -296,7 +296,7 @@ async def seed_database(session: AsyncSession) -> None:
             description="Completed historical bulk pool demonstrating verified ratings & supplier stats.",
             category="Foodstuffs & Groceries",
             normalized_item_key="garri_25kg_bag",
-            image_url="https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80",
+            image_url="/images/ijebu-garri.jpg",
             pickup_location="SUB Car Park (OAU Campus)",
             pickup_window="Completed Dec 9",
             solo_price_kobo=650_000,
