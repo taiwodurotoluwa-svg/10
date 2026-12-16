@@ -42,6 +42,7 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="STUDENT")
     is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    auth_provider: Mapped[str] = mapped_column(String(20), nullable=False, default="OTP")  # OTP | GOOGLE | SANDBOX
     is_banned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # P1 #8 / R3
     otp_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     otp_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

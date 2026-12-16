@@ -16,6 +16,9 @@ services:
         generateValue: true
       - key: APP_ENV
         value: production
+      # Optional Google Workspace OAuth Client ID (activates 1-click "Continue with OAU Google" on login)
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       # Judge Sandbox flags (startup hard-aborts if live nc_livesk_ keys are ever set!)
       - key: ENABLE_SANDBOX_LOGIN
         value: "true"

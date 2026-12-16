@@ -78,6 +78,29 @@ def normalize_ng_phone(phone: str) -> str:
     return digits
 
 
+def compute_name_match(student_name: str, bank_account_name: str) -> dict[str, object]:
+    """Order-insensitive token overlap between an account's name and its Novac NIBSS bank name."""
+    s_tokens = {t for t in re.findall(r"[a-z]+", (student_name or "").lower()) if len(t) >= 2}
+    b_tokens = {t for t in re.findall(r"[a-z]+", (bank_account_name or "").lower()) if len(t) >= 2}
+    if not s_tokens or not b_tokens:
+        return {"status": "MISMATCH", "score_pct": 0, "matched_tokens": 0, "total_tokens": len(s_tokens)}
+    overlap = s_tokens & b_tokens
+    denom = min(len(s_tokens), len(b_tokens))
+    score_pct = round((len(overlap) / denom) * 100)
+    if score_pct >= 80 and len(overlap) >= 2 or (denom == 1 and len(overlap) == 1):
+        status = "EXACT"
+    elif len(overlap) >= 1:
+        status = "PARTIAL"
+    else:
+        status = "MISMATCH"
+    return {
+        "status": status,
+        "score_pct": score_pct,
+        "matched_tokens": len(overlap),
+        "total_tokens": denom,
+    }
+
+
 def iso_utc(dt: datetime | None) -> str | None:
     """Serialize both naive (SQLite) and aware (Postgres) UTC datetimes consistently with `Z` (m4)."""
     if dt is None:
@@ -101,6 +124,11 @@ class StudentOtpRequest(StrippedModel):
 class StudentOtpVerifyRequest(StrippedModel):
     email: str = Field(..., min_length=5, max_length=255)
     otp: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class GoogleStudentAuthRequest(StrippedModel):
+    credential: str = Field(..., min_length=20, max_length=4096)
+    matric_no: str | None = Field(default=None, min_length=6, max_length=32)
 
 
 class SandboxLoginRequest(StrippedModel):

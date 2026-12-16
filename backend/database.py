@@ -158,6 +158,7 @@ async def init_db(engine: AsyncEngine) -> None:
             for ddl in (
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS otp_failed_attempts INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'OTP'",
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_suppliers_active_bank_account "
                 "ON suppliers (bank_code, account_number) WHERE status != 'BANNED'",
                 "CREATE INDEX IF NOT EXISTS ix_slot_orders_pool_status "

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.deps import get_current_actor, get_db, get_novac
 from backend.errors import AppError, ok_response
 from backend.models import BannedIdentifier, SlotOrder, Supplier, SupplyPool, User
-from backend.schemas import ApplySupplierRequest, normalize_ng_phone
+from backend.schemas import ApplySupplierRequest, compute_name_match, normalize_ng_phone
 from backend.services.escrow import (
     build_supplier_summaries_batch,
     build_supplier_summary,
@@ -194,8 +194,9 @@ async def apply_as_supplier(
                 status_code=403,
             )
 
-    # P2 #14: Release read transaction cleanly BEFORE outbound Novac HTTP I/O (no IDLE IN TRANSACTION!)
+    # Release read transaction cleanly BEFORE outbound Novac HTTP I/O (no IDLE IN TRANSACTION!)
     user_id_str = user.id
+    owner_full_name = user.full_name
     await db.rollback()
 
     try:
@@ -251,4 +252,5 @@ async def apply_as_supplier(
     await db.refresh(supplier)
 
     summary = await build_supplier_summary(db, supplier, include_details=False)
+    summary["name_match"] = compute_name_match(owner_full_name, verified_bank.verified_account_name)
     return ok_response(summary, status_code=201)

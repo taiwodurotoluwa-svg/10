@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { KeyRound, ShieldCheck } from "lucide-react";
 import { apiClient } from "../api/client";
@@ -43,10 +43,120 @@ export function StudentAuthForm({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPreviewRoles, setShowPreviewRoles] = useState(isDemoQuery);
+  const [googleClientId, setGoogleClientId] = useState("");
+  const [pendingGoogle, setPendingGoogle] = useState(null);
+  const googleBtnRef = useRef(null);
 
   useEffect(() => {
     if (isDemoQuery) setShowPreviewRoles(true);
   }, [isDemoQuery]);
+
+  useEffect(() => {
+    let active = true;
+    apiClient.getAuthConfig().then((res) => {
+      if (active && res.ok && res.data?.google_enabled && res.data?.google_client_id) {
+        setGoogleClientId(res.data.google_client_id);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!googleClientId || step !== "REQUEST" || !googleBtnRef.current) return;
+    let cancelled = false;
+
+    const initButton = () => {
+      if (cancelled || !window.google?.accounts?.id || !googleBtnRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        hd: "student.oauife.edu.ng",
+        callback: async (response) => {
+          if (!response?.credential) return;
+          setError("");
+          setLoading(true);
+          try {
+            const res = await apiClient.googleStudentAuth({ credential: response.credential });
+            if (!res.ok) {
+              setError(res.error?.message || "Could not verify OAU Google account.");
+              return;
+            }
+            if (res.data?.needs_matric) {
+              setPendingGoogle({
+                credential: response.credential,
+                email: res.data.email,
+                fullName: res.data.full_name,
+              });
+              setStep("GOOGLE_MATRIC");
+              return;
+            }
+            applyVerifiedSession(res.data.access_token, res.data.user);
+            onSuccess?.();
+          } finally {
+            setLoading(false);
+          }
+        },
+      });
+      googleBtnRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: "outline",
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        width: googleBtnRef.current.offsetWidth || 320,
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      initButton();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const existing = document.getElementById("google-gsi-client");
+    if (existing) {
+      existing.addEventListener("load", initButton);
+      return () => {
+        cancelled = true;
+        existing.removeEventListener("load", initButton);
+      };
+    }
+
+    const script = document.createElement("script");
+    script.id = "google-gsi-client";
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = initButton;
+    document.head.appendChild(script);
+    return () => {
+      cancelled = true;
+    };
+  }, [googleClientId, step, applyVerifiedSession, onSuccess]);
+
+  async function handleCompleteGoogleMatric(e) {
+    e.preventDefault();
+    if (!pendingGoogle) return;
+    setError("");
+    setLoading(true);
+    try {
+      const res = await apiClient.googleStudentAuth({
+        credential: pendingGoogle.credential,
+        matric_no: matricNo,
+      });
+      if (!res.ok) {
+        setError(res.error?.message || "Could not complete OAU Google sign-in.");
+        return;
+      }
+      applyVerifiedSession(res.data.access_token, res.data.user);
+      setPendingGoogle(null);
+      onSuccess?.();
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleRequestOtp(e) {
     e.preventDefault();
@@ -108,6 +218,17 @@ export function StudentAuthForm({
 
       {step === "REQUEST" ? (
         <form className="student-auth-form" onSubmit={handleRequestOtp}>
+          {googleClientId && (
+            <div className="student-auth-google-wrap">
+              <div ref={googleBtnRef} className="student-auth-google-slot" />
+              <span className="student-auth-google-note">
+                Sign in with your official @student.oauife.edu.ng Google account
+              </span>
+              <div className="student-auth-divider">
+                <span>or use email verification code</span>
+              </div>
+            </div>
+          )}
           <div className="form-field">
             <label className="form-label" htmlFor={`${idPrefix}-fullname`}>
               Full Name
@@ -163,6 +284,55 @@ export function StudentAuthForm({
             <KeyRound size={16} />
             {loading ? "Sending Verification Code..." : "Continue with OAU Email"}
           </button>
+        </form>
+      ) : step === "GOOGLE_MATRIC" ? (
+        <form className="student-auth-form" onSubmit={handleCompleteGoogleMatric}>
+          <div className="student-auth-otp-hint">
+            <span>
+              Verified OAU Google: <strong>{pendingGoogle?.fullName}</strong> ({pendingGoogle?.email})
+            </span>
+          </div>
+
+          <div className="form-field">
+            <label className="form-label" htmlFor={`${idPrefix}-google-matric`}>
+              Enter your OAU Matric Number (one-time setup)
+            </label>
+            <input
+              id={`${idPrefix}-google-matric`}
+              className="form-input mono"
+              autoCapitalize="characters"
+              value={matricNo}
+              onChange={(e) => setMatricNo(e.target.value)}
+              placeholder="CSC/2023/045"
+              required
+            />
+            <span className="form-hint">
+              Locked 1-to-1 to your verified OAU Google account after confirmation.
+            </span>
+          </div>
+
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setStep("REQUEST");
+                setPendingGoogle(null);
+                setError("");
+              }}
+            >
+              Back
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ flex: 1 }}
+              disabled={loading}
+            >
+              <ShieldCheck size={16} />
+              {loading ? "Finishing..." : verifyButtonLabel}
+            </button>
+          </div>
         </form>
       ) : (
         <form className="student-auth-form" onSubmit={handleVerifyOtp}>

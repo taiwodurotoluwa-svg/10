@@ -53,6 +53,7 @@ def user_to_summary(user: User) -> dict:
         "full_name": user.full_name,
         "role": user.role,
         "is_verified": user.is_verified,
+        "auth_provider": getattr(user, "auth_provider", "OTP") or "OTP",
         "supplier_id": supplier.id if supplier else None,
         "supplier_status": supplier.status if supplier else None,
     }

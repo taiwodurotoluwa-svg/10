@@ -134,6 +134,28 @@ export function AdminPanelPage() {
                               {sup.account_number})
                             </span>
                           </div>
+                          {sup.name_match && (
+                            <div
+                              className="form-hint"
+                              style={{
+                                marginTop: 6,
+                                fontWeight: 600,
+                                color:
+                                  sup.name_match.status === "EXACT"
+                                    ? "var(--brand-primary)"
+                                    : sup.name_match.status === "PARTIAL"
+                                    ? "var(--status-warning, #b45309)"
+                                    : "var(--status-danger)",
+                              }}
+                            >
+                              {sup.name_match.status === "EXACT"
+                                ? `Name Match: EXACT (${sup.name_match.score_pct}%) with account holder ${sup.owner_full_name || ""}`
+                                : sup.name_match.status === "PARTIAL"
+                                ? `Name Match: PARTIAL (${sup.name_match.score_pct}%) — account: ${sup.owner_full_name || "Unknown"}`
+                                : `Name Match: MISMATCH — account: ${sup.owner_full_name || "Unknown"} vs NIBSS`}
+                              {sup.owner_auth_provider === "GOOGLE" ? " · Verified via OAU Google SSO" : ""}
+                            </div>
+                          )}
                         </div>
 
                         <div className="ops-controls-row">

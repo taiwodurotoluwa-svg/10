@@ -16,6 +16,7 @@ from backend.schemas import (
     BanSupplierRequest,
     ReconcilePayoutRequest,
     ResolveDisputeRequest,
+    compute_name_match,
     iso_utc,
     mask_external_ref,
     normalize_ng_phone,
@@ -44,23 +45,38 @@ async def get_admin_overview(
         .where(Supplier.status == "PENDING_APPROVAL")
         .order_by(Supplier.created_at.asc())
     )
-    pending_suppliers = [
-        {
-            "id": s.id,
-            "supplier_type": s.supplier_type,
-            "business_name": s.business_name,
-            "whatsapp_phone": s.whatsapp_phone,
-            "campus_landmark": s.campus_landmark,
-            "bank_code": s.bank_code,
-            "bank_name": s.bank_name,
-            "account_number": s.account_number,
-            "verified_account_name": s.verified_account_name,
-            "status": s.status,
-            "bank_verified": bool(s.verified_account_name),
-            "created_at": iso_utc(s.created_at),
-        }
-        for s in pending_res.scalars().all()
-    ]
+    pending_rows = list(pending_res.scalars().all())
+    owner_ids = [s.user_id for s in pending_rows]
+    owners_by_id: dict[str, User] = {}
+    if owner_ids:
+        owners_res = await db.execute(select(User).where(User.id.in_(owner_ids)))
+        owners_by_id = {u.id: u for u in owners_res.scalars().all()}
+
+    pending_suppliers = []
+    for s in pending_rows:
+        owner = owners_by_id.get(s.user_id)
+        owner_name = owner.full_name if owner else ""
+        pending_suppliers.append(
+            {
+                "id": s.id,
+                "supplier_type": s.supplier_type,
+                "business_name": s.business_name,
+                "whatsapp_phone": s.whatsapp_phone,
+                "campus_landmark": s.campus_landmark,
+                "bank_code": s.bank_code,
+                "bank_name": s.bank_name,
+                "account_number": s.account_number,
+                "verified_account_name": s.verified_account_name,
+                "owner_full_name": owner_name,
+                "owner_email": owner.email if owner else None,
+                "owner_matric_no": owner.matric_no if owner else None,
+                "owner_auth_provider": (getattr(owner, "auth_provider", "OTP") if owner else "OTP"),
+                "name_match": compute_name_match(owner_name, s.verified_account_name),
+                "status": s.status,
+                "bank_verified": bool(s.verified_account_name),
+                "created_at": iso_utc(s.created_at),
+            }
+        )
 
     supplier_cache: dict[str, dict] = {}
     active_res = await db.execute(

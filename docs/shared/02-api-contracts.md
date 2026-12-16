@@ -53,6 +53,28 @@ Authenticated routes accept `Authorization: Bearer <jwt_token>`.
 
 ## 1. Auth & Judge Sandbox (`/api/auth`)
 
+### `GET /api/auth/config`
+Public capability discovery so the frontend activates `"Continue with OAU Google"` automatically whenever `GOOGLE_CLIENT_ID` is configured.
+- **Response (`200`):**
+  ```json
+  {
+    "ok": true,
+    "data": {
+      "allowed_email_domain": "student.oauife.edu.ng",
+      "google_enabled": true,
+      "google_client_id": "1234567890-xxx.apps.googleusercontent.com",
+      "sandbox_login_enabled": true,
+      "otp_hint_enabled": true
+    }
+  }
+  ```
+
+### `POST /api/auth/student/google` *(OAU Google Workspace SSO)*
+Verifies a Google Identity Services ID token and strictly enforces `aud == GOOGLE_CLIENT_ID`, `email_verified == true`, and `hd == "student.oauife.edu.ng"`. Cryptographically verified students automatically reclaim any unverified OTP squatters holding their matric number.
+- **Request:** `{ "credential": "<google_id_token>", "matric_no": "CSC/2023/045" }` *(`matric_no` optional on returning login; if omitted on first-time signup, returns `needs_matric: true` so UI prompts once.)*
+- **Response (`200` — first-time without matric):** `{ "ok": true, "data": { "needs_matric": true, "email": "...", "full_name": "..." } }`
+- **Response (`200` — verified):** `{ "ok": true, "data": { "needs_matric": false, "access_token": "...", "user": { ...UserSummary } } }`
+
 ### `POST /api/auth/student/request-otp`
 Validates `@student.oauife.edu.ng` email + OAU matric (`^[A-Z]{2,4}/\d{4}/\d{3,4}$`) + checks `banned_identifiers`.
 - **Request:**

@@ -4,6 +4,43 @@
   gap: 14px;
 }
 
+.student-auth-google-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.student-auth-google-slot {
+  width: 100%;
+  min-height: 40px;
+  display: flex;
+  justify-content: center;
+}
+
+.student-auth-google-note {
+  font-size: 12px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.student-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.student-auth-divider::before,
+.student-auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
 .student-auth-otp-hint {
   padding: 10px 12px;
   border-radius: var(--radius-sm);

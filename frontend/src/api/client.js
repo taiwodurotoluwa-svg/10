@@ -423,6 +423,40 @@ export const apiClient = {
     return { ok: true, data: { access_token: accessToken, user } };
   },
 
+  async getAuthConfig() {
+    if (!USE_MOCKS) {
+      return requestLive("/api/auth/config");
+    }
+    return {
+      ok: true,
+      data: {
+        allowed_email_domain: "student.oauife.edu.ng",
+        google_enabled: false,
+        google_client_id: null,
+        sandbox_login_enabled: true,
+        otp_hint_enabled: true,
+      },
+    };
+  },
+
+  async googleStudentAuth({ credential, matric_no = null }) {
+    const cleanMatric = matric_no ? String(matric_no).trim().toUpperCase() : null;
+    if (!USE_MOCKS) {
+      const res = await requestLive("/api/auth/student/google", {
+        method: "POST",
+        body: JSON.stringify({
+          credential: String(credential || "").trim(),
+          ...(cleanMatric ? { matric_no: cleanMatric } : {}),
+        }),
+      });
+      if (res.ok && res.data?.access_token && res.data?.user) {
+        saveAuthSession(res.data.access_token, res.data.user);
+      }
+      return res;
+    }
+    return mockError("AUTH_NOT_CONFIGURED", "OAU Google Sign-In is only available in live mode.", 503);
+  },
+
   async requestStudentOtp({ email, matric_no, full_name }) {
     const cleanEmail = String(email || "").trim().toLowerCase();
     const cleanMatric = String(matric_no || "").trim().toUpperCase();

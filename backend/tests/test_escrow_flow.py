@@ -1689,6 +1689,157 @@ async def test_r4_p0_p1_p2_role_overbook_ban_otp_lockout_and_kill_switch(test_en
         assert ord_row.paid_at is None
 
 
+@pytest.mark.asyncio
+async def test_r5_google_workspace_sso_anti_squat_and_nibss_name_match(tmp_path, monkeypatch):
+    """Verify OAU Google Workspace SSO (hd=student.oauife.edu.ng), unverified matric anti-squat, and NIBSS name-match."""
+    from backend.models import User
+    from backend.routers import auth as auth_router
+    from backend.schemas import compute_name_match
+
+    # 1. Order-insensitive NIBSS <-> student name-match scoring
+    assert compute_name_match("Oladipo Daniel Ayomide", "DANIEL OLADIPO")["status"] == "EXACT"
+    assert compute_name_match("Oladipo Daniel Ayomide", "DANIEL OLADIPO")["score_pct"] == 100
+    assert compute_name_match("Ada Okafor", "ADAORA OKAFOR")["status"] == "PARTIAL"
+    assert compute_name_match("Ada Okafor", "MUSA IBRAHIM")["status"] == "MISMATCH"
+    assert compute_name_match("Ada Okafor", "MUSA IBRAHIM")["score_pct"] == 0
+
+    db_file = tmp_path / "google_auth.db"
+    cfg = Settings(
+        DATABASE_URL=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        JWT_SECRET="unit-test-jwt-secret-key-at-least-32-chars",
+        GOOGLE_CLIENT_ID="1234567890-oautest.apps.googleusercontent.com",
+        SANDBOX_SHOW_OTP_HINT=True,
+        ENABLE_SANDBOX_LOGIN=True,
+        USE_MOCK_NOVAC=True,
+        AUTO_SEED=False,
+    )
+    engine, sf = create_engine_and_sessionmaker(cfg.DATABASE_URL)
+    await init_db(engine)
+    async with sf() as s:
+        await seed_database(s)
+
+    app = create_app(settings=cfg, novac_client=MockNovacClient(), engine_override=(engine, sf), auto_seed=False)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # 2. GET /api/auth/config advertises google_enabled=True & domain
+            conf = await client.get("/api/auth/config")
+            assert conf.status_code == 200
+            assert conf.json()["data"]["google_enabled"] is True
+            assert conf.json()["data"]["allowed_email_domain"] == "student.oauife.edu.ng"
+
+            # 3. Unverified matric anti-squat: active hold blocks (409), expired hold is automatically released!
+            squat = await client.post(
+                "/api/auth/student/request-otp",
+                json={
+                    "email": "squatter@student.oauife.edu.ng",
+                    "matric_no": "MEE/2023/088",
+                    "full_name": "Squatter",
+                },
+            )
+            assert squat.status_code == 200
+
+            # While OTP is still active (< 5m), another unverified OTP request gets 409
+            blocked_active = await client.post(
+                "/api/auth/student/request-otp",
+                json={
+                    "email": "real.student@student.oauife.edu.ng",
+                    "matric_no": "MEE/2023/088",
+                    "full_name": "Real Student",
+                },
+            )
+            assert blocked_active.status_code == 409
+
+            # Expire squatter's OTP -> next request reclaims MEE/2023/088 cleanly!
+            async with sf() as s:
+                await s.execute(
+                    update(User)
+                    .where(User.email == "squatter@student.oauife.edu.ng")
+                    .values(otp_expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+                )
+                await s.commit()
+
+            reclaimed = await client.post(
+                "/api/auth/student/request-otp",
+                json={
+                    "email": "real.student@student.oauife.edu.ng",
+                    "matric_no": "MEE/2023/088",
+                    "full_name": "Real Student",
+                },
+            )
+            assert reclaimed.status_code == 200
+
+            # 4. Mock Google tokeninfo via verify_google_id_token helper (and verify rejection paths directly)
+            fake_token_payload = {"current": {}}
+
+            async def _fake_google_verify(credential: str, expected_client_id: str, http_client=None):
+                claims = fake_token_payload["current"]
+                if claims.get("error"):
+                    from backend.errors import AppError
+
+                    raise AppError(claims["code"], claims["error"], status_code=claims["status"])
+                return claims
+
+            monkeypatch.setattr(auth_router, "verify_google_id_token", _fake_google_verify)
+
+            # Non-OAU Gmail rejected (403)
+            fake_token_payload["current"] = {
+                "error": "Only official @student.oauife.edu.ng Google Workspace accounts are allowed.",
+                "code": "INVALID_OAU_EMAIL",
+                "status": 403,
+            }
+            bad_gmail = await client.post(
+                "/api/auth/student/google",
+                json={"credential": "x" * 40},
+            )
+            assert bad_gmail.status_code == 403
+
+            # First-time OAU Google Workspace student WITHOUT matric_no -> returns needs_matric=True
+            fake_token_payload["current"] = {
+                "aud": cfg.GOOGLE_CLIENT_ID,
+                "iss": "https://accounts.google.com",
+                "email": "bola.ade@student.oauife.edu.ng",
+                "email_verified": "true",
+                "hd": "student.oauife.edu.ng",
+                "name": "Bola Adeyemi",
+            }
+            g1 = await client.post("/api/auth/student/google", json={"credential": "g" * 40})
+            assert g1.status_code == 200
+            assert g1.json()["data"]["needs_matric"] is True
+            assert g1.json()["data"]["full_name"] == "Bola Adeyemi"
+
+            # Submitting with MEE/2023/088 immediately reclaims the ACTIVE unverified OTP hold from real.student!
+            g2 = await client.post(
+                "/api/auth/student/google",
+                json={"credential": "g" * 40, "matric_no": "MEE/2023/088"},
+            )
+            assert g2.status_code == 200, g2.text
+            g2_data = g2.json()["data"]
+            assert g2_data["needs_matric"] is False
+            assert g2_data["user"]["auth_provider"] == "GOOGLE"
+            assert g2_data["user"]["is_verified"] is True
+            assert g2_data["user"]["matric_no"] == "MEE/2023/088"
+
+            # Returning Google student signs straight in WITHOUT sending matric_no again!
+            g3 = await client.post("/api/auth/student/google", json={"credential": "g" * 40})
+            assert g3.status_code == 200
+            assert g3.json()["data"]["needs_matric"] is False
+            assert g3.json()["data"]["user"]["matric_no"] == "MEE/2023/088"
+
+            # 5. Admin overview includes owner_full_name + name_match on pending_suppliers
+            admin_h = await _sandbox_headers(client, "ADMIN")
+            ov = await client.get("/api/admin/overview", headers=admin_h)
+            assert ov.status_code == 200
+            pending = ov.json()["data"]["pending_suppliers"]
+            assert len(pending) >= 1
+            assert pending[0]["name_match"]["status"] in ("EXACT", "PARTIAL", "MISMATCH")
+            assert pending[0]["owner_full_name"] == "Kunle Adewale"
+            # Seeded Kunle Adewale vs ADEWALE KUNLE MOSES -> EXACT 100%!
+            assert pending[0]["name_match"]["status"] == "EXACT"
+    finally:
+        await engine.dispose()
+
+
+
 
 
 
