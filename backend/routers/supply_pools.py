@@ -128,7 +128,11 @@ async def create_supply_pool(
         await db.rollback()
         ai_http_client = getattr(request.app.state, "ai_http_client", None)
         sorted_item = await sort_campus_item(req.title, settings, http_client=ai_http_client)
-        if sorted_item.category == "Essentials" and not sorted_item.matched_catalog:
+        if (
+            sorted_item.category == "Essentials"
+            and not sorted_item.matched_catalog
+            and sorted_item.ai_source != "GEMINI"
+        ):
             sorted_item = await sort_campus_item(
                 f"{req.title} {req.description}", settings, http_client=ai_http_client
             )

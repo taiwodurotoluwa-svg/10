@@ -730,12 +730,40 @@ class SQLAlchemyPaymentBridge:
                 await db.commit()
                 return overbook_instructions
 
+            # Guard terminal refund statuses against being overwritten to a different terminal state
+            if pool.status in ("EXPIRED_REFUNDED", "DEFAULTED_REFUNDED"):
+                if pool.status == target_pool_status:
+                    return []
+                raise AppError(
+                    "PAYOUT_NOT_ELIGIBLE",
+                    f"Pool is already in terminal status {pool.status}.",
+                    status_code=409,
+                )
+
+            # Enforce strict source -> target transitions (prevents /refund-all from marking
+            # delivered READY_FOR_PICKUP or DISPUTED pools as EXPIRED_REFUNDED).
+            if target_pool_status == "EXPIRED_REFUNDED" and (
+                pool.status != "FUNDING" or pool.confirmed_slots > 0
+            ):
+                raise AppError(
+                    "PAYOUT_NOT_ELIGIBLE",
+                    f"Only FUNDING pools with 0 confirmed slots can expire-refund (currently {pool.status}).",
+                    status_code=409,
+                )
+            if target_pool_status == "DEFAULTED_REFUNDED" and pool.status != "DISPUTED":
+                raise AppError(
+                    "PAYOUT_NOT_ELIGIBLE",
+                    f"Default refund requires a DISPUTED pool (currently {pool.status}).",
+                    status_code=409,
+                )
+
             # Atomically lock pool into REFUND_IN_PROGRESS & close FUNDING window!
+            expected_source_status = "FUNDING" if target_pool_status == "EXPIRED_REFUNDED" else "DISPUTED"
             lock_res = await db.execute(
                 update(SupplyPool)
                 .where(
                     SupplyPool.id == pool.id,
-                    SupplyPool.status != "SETTLED",
+                    SupplyPool.status == expected_source_status,
                     SupplyPool.payout_status.in_(("NONE", "FAILED_RETRYABLE", "REFUND_IN_PROGRESS")),
                 )
                 .values(

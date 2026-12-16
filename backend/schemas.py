@@ -78,10 +78,44 @@ def normalize_ng_phone(phone: str) -> str:
     return digits
 
 
+_NAME_NOISE_TOKENS = frozenset(
+    {
+        "mr",
+        "mrs",
+        "miss",
+        "ms",
+        "dr",
+        "engr",
+        "prof",
+        "alh",
+        "alhaji",
+        "chief",
+        "pastor",
+        "ltd",
+        "limited",
+        "plc",
+        "nig",
+        "ent",
+        "enterprises",
+        "ventures",
+        "global",
+        "services",
+    }
+)
+
+
 def compute_name_match(student_name: str, bank_account_name: str) -> dict[str, object]:
     """Order-insensitive token overlap between an account's name and its Novac NIBSS bank name."""
-    s_tokens = {t for t in re.findall(r"[a-z]+", (student_name or "").lower()) if len(t) >= 2}
-    b_tokens = {t for t in re.findall(r"[a-z]+", (bank_account_name or "").lower()) if len(t) >= 2}
+    s_tokens = {
+        t
+        for t in re.findall(r"[a-z]+", (student_name or "").lower())
+        if len(t) >= 2 and t not in _NAME_NOISE_TOKENS
+    }
+    b_tokens = {
+        t
+        for t in re.findall(r"[a-z]+", (bank_account_name or "").lower())
+        if len(t) >= 2 and t not in _NAME_NOISE_TOKENS
+    }
     if not s_tokens or not b_tokens:
         return {"status": "MISMATCH", "score_pct": 0, "matched_tokens": 0, "total_tokens": len(s_tokens)}
     overlap = s_tokens & b_tokens

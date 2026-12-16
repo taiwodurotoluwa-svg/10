@@ -388,6 +388,12 @@ async def request_student_otp(
                 status_code=403,
             )
         if user.is_verified:
+            if user.auth_provider == "GOOGLE":
+                raise AppError(
+                    "FORBIDDEN",
+                    "This OAU student account is linked to Google Sign-In. Please use 'Continue with OAU Google'.",
+                    status_code=403,
+                )
             if user.matric_no and user.matric_no != matric:
                 raise AppError(
                     "INVALID_MATRIC_FORMAT",

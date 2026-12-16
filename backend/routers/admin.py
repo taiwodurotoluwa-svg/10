@@ -279,12 +279,13 @@ async def reconcile_stuck_payout(
         supply_pool_id=pool_id,
         slot_order_id=None,
         event_type="ADMIN_OVERRIDE",
-        amount_kobo=payout_amount_kobo if is_success else 0,
+        amount_kobo=0,
         external_ref=payout_ref,
         idempotency_key=f"reconcile:{pool_id}:{req.action}:{secrets.token_hex(4)}",
         metadata={
             "action": req.action,
             "note": note,
+            "payout_amount_kobo": payout_amount_kobo if is_success else 0,
             "admin_user_id": actor.user_id,
         },
     )

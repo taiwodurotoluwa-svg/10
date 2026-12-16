@@ -1948,3 +1948,71 @@ async def test_r5_google_workspace_sso_anti_squat_and_nibss_name_match(tmp_path,
 
 
 
+
+
+@pytest.mark.asyncio
+async def test_r6_refund_guards_google_otp_block_and_name_match_honorifics(test_env):
+    """Verify refund terminal/source status guards, Google->OTP downgrade block, and honorific stripping."""
+    from backend.models import SupplyPool, User
+    from backend.schemas import compute_name_match
+
+    client, _novac, session_factory = test_env
+    admin_h = await _sandbox_headers(client, "ADMIN")
+
+    # 1. /refund-all must NOT expire-refund a READY_FOR_PICKUP pool or DISPUTED pool (409)
+    for pool_id in (POOL_LABCOAT_ID, POOL_DISPUTED_EGGS_ID):
+        resp = await client.post(
+            f"/api/payments/pools/{pool_id}/refund-all",
+            headers=admin_h,
+            json={"reason": "Should be rejected"},
+        )
+        assert resp.status_code == 409, f"Expected 409 for {pool_id}, got {resp.status_code}: {resp.text}"
+
+    # 2. DEFAULTED_REFUNDED terminal pool must NOT be overwritten to EXPIRED_REFUNDED
+    async with session_factory() as db:
+        pool = await db.get(SupplyPool, POOL_DISPUTED_EGGS_ID)
+        assert pool is not None
+        pool.status = "DEFAULTED_REFUNDED"
+        pool.payout_status = "NONE"
+        await db.commit()
+
+    r_term = await client.post(
+        f"/api/payments/pools/{POOL_DISPUTED_EGGS_ID}/refund-all",
+        headers=admin_h,
+        json={"reason": "Attempt overwrite terminal"},
+    )
+    assert r_term.status_code == 409
+    async with session_factory() as db:
+        pool_after = await db.get(SupplyPool, POOL_DISPUTED_EGGS_ID)
+        assert pool_after is not None and pool_after.status == "DEFAULTED_REFUNDED"
+
+    # 3. Google-verified student account refuses OTP downgrade (prevents sandbox OTP hint hijack)
+    async with session_factory() as db:
+        db.add(
+            User(
+                email="google.only@student.oauife.edu.ng",
+                matric_no="CSC/2023/777",
+                full_name="Google Only",
+                role="STUDENT",
+                is_verified=True,
+                auth_provider="GOOGLE",
+            )
+        )
+        await db.commit()
+
+    r_otp = await client.post(
+        "/api/auth/student/request-otp",
+        json={
+            "email": "google.only@student.oauife.edu.ng",
+            "matric_no": "CSC/2023/777",
+            "full_name": "Google Only",
+        },
+    )
+    assert r_otp.status_code == 403
+    assert r_otp.json()["error"]["code"] == "FORBIDDEN"
+
+    # 4. Honorifics/corporate tokens are ignored in compute_name_match
+    assert compute_name_match("Mr", "MR MUSA IBRAHIM")["status"] == "MISMATCH"
+    assert compute_name_match("MR JOHN", "MR MUSA IBRAHIM")["status"] == "MISMATCH"
+    assert compute_name_match("Adeyemi", "ADEYEMI TOBI GRACE")["status"] == "PARTIAL"
+    assert compute_name_match("MR ADEYEMI TOBI", "ADEYEMI TOBI GRACE LTD")["status"] == "EXACT"
