@@ -1,25 +1,23 @@
 .demand-hero {
-  padding: 24px;
+  padding: 4px 0 18px;
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 16px;
-  background:
-    radial-gradient(circle at 92% 18%, rgba(194, 65, 12, 0.08), transparent 45%),
-    var(--surface-card);
+  gap: 14px;
 }
 
 .demand-hero-title {
-  font-size: clamp(23px, 2.8vw, 30px);
+  font-size: clamp(22px, 2.6vw, 28px);
   line-height: 1.15;
-  margin-top: 10px;
 }
 
 .demand-hero-sub {
   color: var(--ink-secondary);
-  margin-top: 6px;
-  max-width: 62ch;
+  margin-top: 5px;
+  font-size: 14.5px;
+  max-width: 58ch;
 }
 
 .demand-grid {

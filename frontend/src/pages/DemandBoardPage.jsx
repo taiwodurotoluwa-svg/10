@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, PlusCircle, Sparkles, Store, Users } from "lucide-react";
+import { ArrowRight, PlusCircle, Store, Users } from "lucide-react";
 import { apiClient } from "../api/client";
 import { CANONICAL_CATEGORIES, formatNaira } from "../api/formatters";
 import { useAuth } from "../context/AuthContext";
@@ -53,17 +53,12 @@ export function DemandBoardPage() {
 
   return (
     <div>
-      <section className="card demand-hero" aria-label="Demand Board Header">
+      <header className="demand-hero" aria-label="Demand Board Header">
         <div>
-          <span className="shell-kicker">
-            <Sparkles size={13} aria-hidden="true" />
-            AI-Clustered Student Demand
-          </span>
-          <h1 className="demand-hero-title">What OAU students want to buy next</h1>
+          <h1 className="demand-hero-title">Demand Board</h1>
           <p className="demand-hero-sub">
-            Post what you need and our AI groups matching campus requests together. If a bulk pool
-            already exists, you&apos;ll match instantly; otherwise verified suppliers can claim and
-            launch it.
+            Post what you want to buy in bulk. Matching student requests are grouped together so
+            verified suppliers can launch a pool.
           </p>
         </div>
 
@@ -86,7 +81,7 @@ export function DemandBoardPage() {
             <span className="form-hint">Student account required to request items.</span>
           )}
         </div>
-      </section>
+      </header>
 
       <div className="market-toolbar">
         <div className="market-category-strip" role="group" aria-label="Demand categories">
@@ -199,7 +194,7 @@ export function DemandBoardPage() {
                 </button>
               ) : (
                 <div className="form-hint" style={{ marginTop: "auto", paddingTop: 6 }}>
-                  Waiting for a verified OAU supplier to claim this cluster.
+                  Waiting for a verified supplier to open a pool for this item.
                 </div>
               )}
             </article>

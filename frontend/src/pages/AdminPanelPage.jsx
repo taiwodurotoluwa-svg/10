@@ -5,7 +5,6 @@ import {
   Ban,
   CheckCircle2,
   RotateCcw,
-  ShieldCheck,
   Unlock,
 } from "lucide-react";
 import { apiClient } from "../api/client";
@@ -79,21 +78,14 @@ export function AdminPanelPage() {
 
   return (
     <div>
-      <section className="card ops-hero" aria-label="Admin Moderation Header">
+      <header className="ops-hero" aria-label="Admin Moderation Header">
         <div>
-          <span className="shell-kicker">
-            <ShieldCheck size={13} aria-hidden="true" />
-            Campus Escrow &amp; Moderation
-          </span>
-          <h1 style={{ marginTop: 10, fontSize: "clamp(23px, 2.8vw, 30px)" }}>
-            Admin Operations Panel
-          </h1>
-          <p className="form-hint" style={{ marginTop: 6, maxWidth: "62ch", fontSize: 14.5 }}>
-            Approve or blacklist suppliers verified via Novac NIBSS, trigger on-demand expiry
-            refunds, and resolve escrow disputes.
+          <h1 style={{ fontSize: "clamp(22px, 2.6vw, 28px)" }}>Admin Panel</h1>
+          <p className="form-hint" style={{ marginTop: 5, maxWidth: "58ch", fontSize: 14.5 }}>
+            Review supplier applications, process expired pools, and resolve pickup disputes.
           </p>
         </div>
-      </section>
+      </header>
 
       {toast && (
         <div className="toast-banner" role="status">

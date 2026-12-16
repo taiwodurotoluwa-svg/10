@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { QrCode, ShoppingBag } from "lucide-react";
+import { ShoppingBag } from "lucide-react";
 import { apiClient } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { PickupPassCard } from "../components/PickupPassCard";
@@ -67,26 +67,19 @@ export function MyOrdersPage() {
 
   return (
     <div>
-      <section className="card orders-hero" aria-label="My Orders and Pickup Passes">
+      <header className="orders-hero" aria-label="My Orders and Pickup Passes">
         <div>
-          <span className="shell-kicker">
-            <QrCode size={13} aria-hidden="true" />
-            Buyer Pickup Passes
-          </span>
-          <h1 style={{ marginTop: 10, fontSize: "clamp(23px, 2.8vw, 30px)" }}>
-            My Orders &amp; Pickup Passes
-          </h1>
-          <p className="form-hint" style={{ marginTop: 6, maxWidth: "62ch", fontSize: 14.5 }}>
-            Show your QR pass or 6-character code at the campus pickup hub only after inspecting your
-            goods. Verified pickups unlock 1–5★ supplier ratings.
+          <h1 style={{ fontSize: "clamp(22px, 2.6vw, 28px)" }}>My Orders</h1>
+          <p className="form-hint" style={{ marginTop: 5, maxWidth: "58ch", fontSize: 14.5 }}>
+            Show your QR code or 6-character pickup code only after checking your items.
           </p>
         </div>
 
         <Link to="/" className="btn btn-secondary">
           <ShoppingBag size={15} />
-          Browse Supply Pools
+          Browse Pools
         </Link>
-      </section>
+      </header>
 
       {toast && (
         <div className="toast-banner" role="status">

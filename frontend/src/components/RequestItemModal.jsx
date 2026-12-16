@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { ArrowRight, Flame, Sparkles, X } from "lucide-react";
+import { ArrowRight, Flame, X } from "lucide-react";
 import { apiClient } from "../api/client";
 import { formatNaira } from "../api/formatters";
 import "./RequestItemModal.css";
@@ -83,10 +83,10 @@ function RequestItemModalContent({ onClose, onSubmitted }) {
         <div className="req-modal-header">
           <div>
             <h2 id="req-modal-title" className="req-modal-title">
-              Request a Campus Bulk Item
+              Request a Bulk Item
             </h2>
             <p className="req-modal-sub">
-              Our AI Auto-Sorter clusters student demand and checks for open supply pools instantly.
+              Tell us what you want to buy. If an active pool matches, you can join right away.
             </p>
           </div>
           <button
@@ -112,7 +112,7 @@ function RequestItemModalContent({ onClose, onSubmitted }) {
               setError("");
             }}
           >
-            Try match: 10kg Mama Gold rice (₦13k)
+            10kg Mama Gold Rice (~₦13k)
           </button>
           <button
             type="button"
@@ -125,7 +125,7 @@ function RequestItemModalContent({ onClose, onSubmitted }) {
               setError("");
             }}
           >
-            Try cluster: 12.5kg Cooking Gas (₦13.5k)
+            12.5kg Cooking Gas (~₦13.5k)
           </button>
         </div>
 
@@ -188,8 +188,7 @@ function RequestItemModalContent({ onClose, onSubmitted }) {
           </div>
 
           <button type="submit" className="btn btn-primary" disabled={loading}>
-            <Sparkles size={16} />
-            {loading ? "AI Sorting & Matching..." : "Sort & Post Request"}
+            {loading ? "Checking pools..." : "Submit Request"}
           </button>
         </form>
 
@@ -197,7 +196,6 @@ function RequestItemModalContent({ onClose, onSubmitted }) {
           <div className={`ai-result-banner ${hasMatch ? "is-match" : ""}`} role="status">
             <div className="ai-result-tags">
               <span className="ai-cat-tag">{result.category}</span>
-              <span className="ai-source-tag">Auto-Sorted</span>
             </div>
 
             {hasMatch ? (

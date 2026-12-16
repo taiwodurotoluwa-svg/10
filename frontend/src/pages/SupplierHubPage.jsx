@@ -11,7 +11,6 @@ import {
   PlusCircle,
   Send,
   Star,
-  Store,
 } from "lucide-react";
 import { apiClient } from "../api/client";
 import { formatNaira } from "../api/formatters";
@@ -425,20 +424,29 @@ export function SupplierHubPage() {
       setError("Maximum slots must be greater than or equal to minimum slots.");
       return;
     }
+    const cleanImageUrl = imageUrl.trim();
+    if (cleanImageUrl && !/^https:\/\//i.test(cleanImageUrl)) {
+      setError("Product image URL must use https:// (or leave blank for a category cover).");
+      return;
+    }
+    const cleanDeadlineHours = Math.max(
+      6,
+      Math.min(168, Math.round(Number(deadlineHours) || 48))
+    );
 
     setPublishBusy(true);
     try {
       const res = await apiClient.createSupplyPool({
         title: title.trim(),
         description: description.trim(),
-        image_url: imageUrl.trim(),
+        image_url: cleanImageUrl,
         pickup_location: pickupLocation.trim(),
         pickup_window: pickupWindow.trim(),
         solo_price_kobo: soloKobo,
         slot_price_kobo: slotKobo,
         min_slots: minS,
         max_slots: maxS,
-        funding_deadline_hours: Number(deadlineHours) || 48,
+        funding_deadline_hours: cleanDeadlineHours,
         demand_pool_id: claimDemand?.id || null,
       });
       if (!res.ok) {
@@ -532,9 +540,7 @@ export function SupplierHubPage() {
         ...prev,
         [poolId]: {
           tone: "success",
-          message: `Novac Payout Settled (${res.data.payout_reference})${
-            res.data.simulated_sandbox_fallback ? " [Sandbox fallback]" : ""
-          }.`,
+          message: `Payout settled (${res.data.payout_reference}).`,
         },
       }));
       loadDashboard({ silent: true });
@@ -549,21 +555,15 @@ export function SupplierHubPage() {
 
   return (
     <div>
-      <section className="card ops-hero" aria-label="Supplier Hub Header">
+      <header className="ops-hero" aria-label="Supplier Hub Header">
         <div>
-          <span className="shell-kicker">
-            <Store size={13} aria-hidden="true" />
-            Supplier Operations Hub
-          </span>
-          <h1 style={{ marginTop: 10, fontSize: "clamp(23px, 2.8vw, 30px)" }}>
-            {hasVerifiedDashboard && supplier
-              ? supplier.business_name
-              : "Campus Supplier Onboarding & Pools"}
+          <h1 style={{ fontSize: "clamp(22px, 2.6vw, 28px)" }}>
+            {hasVerifiedDashboard && supplier ? supplier.business_name : "Become a Supplier"}
           </h1>
-          <p className="form-hint" style={{ marginTop: 6, maxWidth: "64ch", fontSize: 14.5 }}>
+          <p className="form-hint" style={{ marginTop: 5, maxWidth: "60ch", fontSize: 14.5 }}>
             {hasVerifiedDashboard
-              ? "Manage active bulk pools, confirm student 6-char pickup codes, and release Novac escrow payouts."
-              : "Verify your bank account via Novac NIBSS and apply to launch escrowed bulk pools on OAU."}
+              ? "Manage active bulk pools, confirm buyer pickup codes, and withdraw payouts."
+              : "Verify your bank account and apply to publish bulk pools on OAU."}
           </p>
         </div>
 
@@ -574,10 +574,10 @@ export function SupplierHubPage() {
             onClick={() => setShowPublish((prev) => !prev)}
           >
             <PlusCircle size={16} />
-            {showPublish ? "Hide Publish Form" : "Publish Supply Pool"}
+            {showPublish ? "Hide Form" : "Publish Bulk Pool"}
           </button>
         )}
-      </section>
+      </header>
 
       {toast && (
         <div className="toast-banner" role="status">
@@ -793,6 +793,8 @@ export function SupplierHubPage() {
                     <input
                       id="pub-img"
                       type="url"
+                      pattern="https://.*"
+                      title="Must start with https://"
                       className="form-input"
                       value={imageUrl}
                       onChange={(e) => setImageUrl(e.target.value)}

@@ -51,7 +51,7 @@ export function TopBar() {
               to="/orders"
               className={({ isActive }) => `topbar-link ${isActive ? "is-active" : ""}`}
             >
-              My Passes
+              My Orders
             </NavLink>
           )}
           {!isAdmin && (

@@ -3,12 +3,13 @@ import banksSeed from "../fixtures/banks_ng.json";
 import { computeCheckoutFeeKobo, maskExternalRef } from "./formatters";
 import { canActAsBuyer, isAdminRole, isVerifiedSupplier } from "../utils/roles";
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+const RAW_API_BASE_URL = String(import.meta.env.VITE_API_BASE_URL || "").trim();
+const API_BASE_URL = (RAW_API_BASE_URL || "http://localhost:8000").replace(/\/+$/, "");
 const RAW_USE_MOCKS = import.meta.env.VITE_USE_MOCKS;
 export const USE_MOCKS =
   RAW_USE_MOCKS !== undefined && String(RAW_USE_MOCKS).trim() !== ""
     ? String(RAW_USE_MOCKS).trim().toLowerCase() === "true"
-    : !import.meta.env.VITE_API_BASE_URL;
+    : !RAW_API_BASE_URL;
 
 // Persist JWT & active user in localStorage so Novac external redirect + return to /payment/callback never loses auth.
 const TOKEN_KEY = "oau_bulkbuy_access_token";
@@ -41,7 +42,12 @@ function safeStorageRemove(storage, key) {
 }
 
 export function getStoredToken() {
-  return safeStorageGet(localStorage, TOKEN_KEY);
+  const token = safeStorageGet(localStorage, TOKEN_KEY);
+  if (!USE_MOCKS && token.startsWith("mock_jwt_")) {
+    clearAuthSession();
+    return "";
+  }
+  return token;
 }
 
 export function getStoredUser() {
@@ -418,16 +424,20 @@ export const apiClient = {
   },
 
   async requestStudentOtp({ email, matric_no, full_name }) {
-    if (!USE_MOCKS) {
-      return requestLive("/api/auth/student/request-otp", {
-        method: "POST",
-        body: JSON.stringify({ email, matric_no, full_name }),
-      });
-    }
-
     const cleanEmail = String(email || "").trim().toLowerCase();
     const cleanMatric = String(matric_no || "").trim().toUpperCase();
     const cleanName = String(full_name || "").trim();
+
+    if (!USE_MOCKS) {
+      return requestLive("/api/auth/student/request-otp", {
+        method: "POST",
+        body: JSON.stringify({
+          email: cleanEmail,
+          matric_no: cleanMatric,
+          full_name: cleanName,
+        }),
+      });
+    }
 
     if (!OAU_EMAIL_REGEX.test(cleanEmail)) {
       return mockError(
@@ -464,23 +474,25 @@ export const apiClient = {
   },
 
   async verifyStudentOtp({ email, otp }) {
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const cleanOtp = String(otp || "").trim();
+
     if (!USE_MOCKS) {
       const res = await requestLive("/api/auth/student/verify-otp", {
         method: "POST",
-        body: JSON.stringify({ email, otp }),
+        body: JSON.stringify({ email: cleanEmail, otp: cleanOtp }),
       });
       if (res.ok) saveAuthSession(res.data.access_token, res.data.user);
       return res;
     }
 
-    const cleanEmail = String(email || "").trim().toLowerCase();
     if (!mockDb.pendingOtp || Date.now() > mockDb.pendingOtp.expiresAt) {
       mockDb.pendingOtp = null;
       return mockError("OTP_INVALID_OR_EXPIRED", "OTP has expired. Please request a new code.");
     }
     if (
       mockDb.pendingOtp.email !== cleanEmail ||
-      String(otp || "").trim() !== mockDb.pendingOtp.otp
+      cleanOtp !== mockDb.pendingOtp.otp
     ) {
       return mockError("OTP_INVALID_OR_EXPIRED", "Invalid OTP code. Check the sandbox hint.");
     }
@@ -560,7 +572,7 @@ export const apiClient = {
 
   async getSupplyPool(poolId) {
     if (!USE_MOCKS) {
-      return requestLive(`/api/supply-pools/${poolId}`);
+      return requestLive(`/api/supply-pools/${encodeURIComponent(poolId)}`);
     }
     const actor = getStoredUser();
     const pool = mockDb.supplyPools.find((p) => p.id === poolId);

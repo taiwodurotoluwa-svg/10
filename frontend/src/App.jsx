@@ -97,9 +97,9 @@ function AppShell() {
       <footer className="app-footer">
         <div className="app-footer-inner">
           <span>
-            <strong>{BRAND.name}</strong> · {BRAND.campusShort} · Powered by Novac Escrow
+            <strong>{BRAND.name}</strong> · {BRAND.campusShort} · Secured with Novac
           </span>
-          <span>Inspect goods first before sharing your 6-char pickup code.</span>
+          <span>Check your items before sharing your pickup code.</span>
         </div>
       </footer>
 
