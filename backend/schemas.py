@@ -23,10 +23,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
 )
 
 DEFAULT_CATEGORY_IMAGES: dict[str, str] = {
-    "Foodstuffs & Groceries": "https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80",
-    "Academics & Lab Gear": "https://images.unsplash.com/photo-1582719471384-894fbb16e074?auto=format&fit=crop&w=800&q=80",
+    "Foodstuffs & Groceries": "/images/rice-50kg.jpg",
+    "Academics & Lab Gear": "/images/past-questions.jpg",
     "Hostel & Utilities": "https://images.unsplash.com/photo-1585771724684-38269d6639fd?auto=format&fit=crop&w=800&q=80",
-    "Exam-Break Transport": "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=800&q=80",
+    "Exam-Break Transport": "/images/charter-bus.jpg",
     "Essentials": "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=800&q=80",
 }
 
