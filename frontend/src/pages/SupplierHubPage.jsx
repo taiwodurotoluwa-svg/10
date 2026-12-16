@@ -540,9 +540,7 @@ export function SupplierHubPage() {
         ...prev,
         [poolId]: {
           tone: "success",
-          message: `Novac Payout Settled (${res.data.payout_reference})${
-            res.data.simulated_sandbox_fallback ? " [Sandbox fallback]" : ""
-          }.`,
+          message: `Payout settled (${res.data.payout_reference}).`,
         },
       }));
       loadDashboard({ silent: true });
@@ -557,17 +555,15 @@ export function SupplierHubPage() {
 
   return (
     <div>
-      <section className="card ops-hero" aria-label="Supplier Hub Header">
+      <header className="ops-hero" aria-label="Supplier Hub Header">
         <div>
-          <h1 style={{ fontSize: "clamp(23px, 2.8vw, 30px)" }}>
-            {hasVerifiedDashboard && supplier
-              ? supplier.business_name
-              : "Campus Supplier Onboarding & Pools"}
+          <h1 style={{ fontSize: "clamp(22px, 2.6vw, 28px)" }}>
+            {hasVerifiedDashboard && supplier ? supplier.business_name : "Become a Supplier"}
           </h1>
-          <p className="form-hint" style={{ marginTop: 6, maxWidth: "64ch", fontSize: 14.5 }}>
+          <p className="form-hint" style={{ marginTop: 5, maxWidth: "60ch", fontSize: 14.5 }}>
             {hasVerifiedDashboard
-              ? "Manage active bulk pools, confirm student 6-char pickup codes, and release Novac escrow payouts."
-              : "Verify your bank account via Novac NIBSS and apply to launch escrowed bulk pools on OAU."}
+              ? "Manage active bulk pools, confirm buyer pickup codes, and withdraw payouts."
+              : "Verify your bank account and apply to publish bulk pools on OAU."}
           </p>
         </div>
 
@@ -578,10 +574,10 @@ export function SupplierHubPage() {
             onClick={() => setShowPublish((prev) => !prev)}
           >
             <PlusCircle size={16} />
-            {showPublish ? "Hide Publish Form" : "Publish Supply Pool"}
+            {showPublish ? "Hide Form" : "Publish Bulk Pool"}
           </button>
         )}
-      </section>
+      </header>
 
       {toast && (
         <div className="toast-banner" role="status">

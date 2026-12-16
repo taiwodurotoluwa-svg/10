@@ -1,13 +1,11 @@
 .ops-hero {
-  padding: 24px;
+  padding: 4px 0 18px;
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 14px;
-  background:
-    radial-gradient(circle at 92% 18%, rgba(10, 92, 54, 0.08), transparent 45%),
-    var(--surface-card);
 }
 
 .ops-stats-grid {
@@ -142,7 +140,10 @@
 }
 
 @media (max-width: 640px) {
-  .ops-hero,
+  .ops-hero {
+    padding: 0 0 14px;
+  }
+
   .ops-section {
     padding: 18px 16px;
   }

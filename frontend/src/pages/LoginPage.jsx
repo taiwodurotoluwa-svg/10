@@ -23,7 +23,7 @@ export function LoginPage() {
             </div>
 
             <h1 className="login-hero-title">
-              Buy bulk with fellow OAU students. Save 20–35% safely.
+              Buy wholesale together on OAU.
             </h1>
             <p className="login-hero-copy">{BRAND.tagline}</p>
           </div>
@@ -32,22 +32,22 @@ export function LoginPage() {
             <li className="login-trust-item">
               <BadgeCheck size={18} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
               <div>
-                <strong>OAU Campus Gate</strong>
-                <span>Verified via @student.oauife.edu.ng email &amp; matric number.</span>
+                <strong>OAU Verified</strong>
+                <span>Sign in with your @student.oauife.edu.ng email and matric number.</span>
               </div>
             </li>
             <li className="login-trust-item">
               <Lock size={18} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
               <div>
-                <strong>Novac Escrow Protection</strong>
-                <span>Funds stay locked until pickup is confirmed or auto-refunded.</span>
+                <strong>Protected Payments</strong>
+                <span>Funds stay protected until pickup is confirmed or automatically refunded.</span>
               </div>
             </li>
             <li className="login-trust-item">
               <QrCode size={18} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
               <div>
-                <strong>Inspect-First Pickup Pass</strong>
-                <span>Check your goods at the campus hub before sharing your 6-char code.</span>
+                <strong>Inspect Before Pickup</strong>
+                <span>Check your items on campus before sharing your 6-character code.</span>
               </div>
             </li>
           </ul>

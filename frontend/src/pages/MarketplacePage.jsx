@@ -80,15 +80,13 @@ export function MarketplacePage() {
 
   return (
     <div>
-      <section className="card market-hero" aria-label="Marketplace header">
+      <header className="market-hero" aria-label="Marketplace header">
         <div className="market-hero-top">
           <div>
-            <h1 className="market-hero-title">
-              Pool wholesale deals with Great Ife students.
-            </h1>
+            <h1 className="market-hero-title">Campus Bulk Pools</h1>
             <p className="market-hero-sub">
-              Save 20–35% on foodstuff, lab coats, gas, and exam-break shuttles. Every kobo stays
-              locked in Novac escrow until you inspect your goods at pickup.
+              Split wholesale orders with fellow OAU students and save 20–35%. Payment stays
+              protected until you confirm pickup.
             </p>
           </div>
 
@@ -104,11 +102,11 @@ export function MarketplacePage() {
               </button>
             )}
             <Link to="/demand" className="btn btn-secondary">
-              View Demand Board
+              Demand Board
             </Link>
           </div>
         </div>
-      </section>
+      </header>
 
       <div className="market-toolbar">
         <div className="market-search-row">
@@ -175,8 +173,8 @@ export function MarketplacePage() {
         <div className="card market-empty">
           <h3>No matching supply pools yet</h3>
           <p className="form-hint">
-            Try clearing your search filter or post an AI-sorted request so verified campus
-            suppliers can open a pool for it.
+            Try clearing your search filter or post an item request so verified campus suppliers can
+            open a pool for it.
           </p>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
             <button
@@ -213,8 +211,8 @@ export function MarketplacePage() {
       {topSuppliers.length > 0 && (
         <section className="suppliers-section" aria-label="Top Verified Campus Suppliers">
           <div className="section-heading-row">
-            <h2>Top Verified Campus Suppliers</h2>
-            <span className="form-hint">Bank-verified via Novac NIBSS · Student-rated</span>
+            <h2>Top Verified Suppliers</h2>
+            <span className="form-hint">Verified campus vendors · Student-rated</span>
           </div>
 
           <div className="suppliers-strip">

@@ -64,7 +64,9 @@
 .topbar-nav {
   display: flex;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  flex: 1;
+  gap: 4px;
   flex-wrap: nowrap;
 }
 
@@ -179,14 +181,16 @@
 
 @media (max-width: 960px) {
   .topbar-inner {
-    padding: 8px 14px;
-    gap: 8px;
+    padding: 10px 14px;
+    gap: 10px;
   }
 
   .topbar-nav {
     order: 3;
+    flex: none;
+    justify-content: flex-start;
     width: 100%;
-    padding-top: 6px;
+    padding-top: 8px;
     border-top: 1px solid var(--border-subtle);
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -204,8 +208,8 @@
   }
 
   .topbar-controls {
-    width: 100%;
-    justify-content: space-between;
+    width: auto;
+    justify-content: flex-end;
   }
 
   .sandbox-pill {

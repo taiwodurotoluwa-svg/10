@@ -2,7 +2,7 @@
 // Finalized product name (`BulkBuy`) synced with DESIGN.md and docs/requests.md (R2).
 export const BRAND = {
   name: "BulkBuy",
-  badgeText: "Great Ife Escrow",
-  tagline: "Pool together on OAU. Save 20–35%, protected by Novac escrow.",
+  badgeText: "OAU Campus",
+  tagline: "Shop wholesale together on OAU and save 20–35% on campus essentials.",
   campusShort: "OAU Ile-Ife",
 };
