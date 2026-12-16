@@ -9,7 +9,7 @@ import { RequestItemModal } from "../components/RequestItemModal";
 import "./MarketplacePage.css";
 
 export function MarketplacePage() {
-  const { user, canBuy } = useAuth();
+  const { user, canBuy, isAdmin } = useAuth();
   const [pools, setPools] = useState([]);
   const [categoryCounts, setCategoryCounts] = useState({});
   const [topSuppliers, setTopSuppliers] = useState([]);
@@ -34,8 +34,22 @@ export function MarketplacePage() {
       if (!active) return;
 
       if (poolsRes.ok) {
-        setPools(poolsRes.data.items || []);
-        setCategoryCounts(poolsRes.data.category_counts || {});
+        const rawItems = poolsRes.data.items || [];
+        const visibleItems = isAdmin
+          ? rawItems
+          : rawItems.filter((p) =>
+              ["FUNDING", "ESCROWED_LOCKED", "READY_FOR_PICKUP", "SETTLED"].includes(p.status)
+            );
+        setPools(visibleItems);
+        if (!isAdmin && selectedCategory === "All") {
+          const visibleCounts = {};
+          for (const pool of visibleItems) {
+            visibleCounts[pool.category] = (visibleCounts[pool.category] || 0) + 1;
+          }
+          setCategoryCounts(visibleCounts);
+        } else {
+          setCategoryCounts(poolsRes.data.category_counts || {});
+        }
       } else {
         setPools([]);
         setError(poolsRes.error?.message || "Could not load supply pools.");
@@ -48,7 +62,7 @@ export function MarketplacePage() {
       active = false;
       clearTimeout(timer);
     };
-  }, [selectedCategory, searchQuery, openOnly, user]);
+  }, [selectedCategory, searchQuery, openOnly, user, isAdmin]);
 
   useEffect(() => {
     let active = true;

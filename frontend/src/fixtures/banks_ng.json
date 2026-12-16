@@ -1,10 +1,10 @@
 [
-  { "bank_name": "Access Bank", "bank_code": "044" },
-  { "bank_name": "First Bank of Nigeria", "bank_code": "011" },
-  { "bank_name": "Guaranty Trust Bank", "bank_code": "058" },
-  { "bank_name": "United Bank for Africa", "bank_code": "033" },
-  { "bank_name": "Zenith Bank", "bank_code": "057" },
-  { "bank_name": "Kuda Bank", "bank_code": "50211" },
-  { "bank_name": "OPay Digital Services", "bank_code": "999992" },
-  { "bank_name": "Moniepoint MFB", "bank_code": "50515" }
+  { "bank_name": "ACCESS BANK", "bank_code": "000014" },
+  { "bank_name": "FIRST BANK OF NIGERIA", "bank_code": "000016" },
+  { "bank_name": "GTBank Plc", "bank_code": "000013" },
+  { "bank_name": "UNITED BANK FOR AFRICA", "bank_code": "000004" },
+  { "bank_name": "ZENITH BANK PLC", "bank_code": "000015" },
+  { "bank_name": "KUDA MICROFINANCE BANK", "bank_code": "090267" },
+  { "bank_name": "OPAY DIGITAL SERVICES LIMITED", "bank_code": "100004" },
+  { "bank_name": "MONIEPOINT MICROFINANCE BANK", "bank_code": "090405" }
 ]

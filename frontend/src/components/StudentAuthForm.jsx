@@ -1,17 +1,38 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { KeyRound, ShieldCheck } from "lucide-react";
 import { apiClient } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import "./StudentAuthForm.css";
 
+const DEMO_MODE_KEY = "oau_bulkbuy_demo_mode";
+
+function resolveDemoMode(search) {
+  try {
+    const param = new URLSearchParams(search).get("demo");
+    if (param === "1") {
+      sessionStorage.setItem(DEMO_MODE_KEY, "1");
+      return true;
+    }
+    if (param === "0") {
+      sessionStorage.removeItem(DEMO_MODE_KEY);
+      return false;
+    }
+    return sessionStorage.getItem(DEMO_MODE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function StudentAuthForm({
   idPrefix = "auth",
   verifyButtonLabel = "Verify & Continue",
   showEmailHint = false,
-  showSandboxNote = false,
   onSuccess,
 }) {
   const { switchSandboxRole, applyVerifiedSession, switchingRole } = useAuth();
+  const { search } = useLocation();
+  const isDemoQuery = resolveDemoMode(search);
 
   const [step, setStep] = useState("REQUEST");
   const [fullName, setFullName] = useState("");
@@ -21,6 +42,11 @@ export function StudentAuthForm({
   const [otpHint, setOtpHint] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showPreviewRoles, setShowPreviewRoles] = useState(isDemoQuery);
+
+  useEffect(() => {
+    if (isDemoQuery) setShowPreviewRoles(true);
+  }, [isDemoQuery]);
 
   async function handleRequestOtp(e) {
     e.preventDefault();
@@ -33,7 +59,7 @@ export function StudentAuthForm({
         full_name: fullName,
       });
       if (!res.ok) {
-        setError(res.error?.message || "Could not send OTP.");
+        setError(res.error?.message || "Could not send verification code.");
         return;
       }
       const hint = res.data?.demo_otp_hint || "";
@@ -52,7 +78,7 @@ export function StudentAuthForm({
     try {
       const res = await apiClient.verifyStudentOtp({ email, otp });
       if (!res.ok) {
-        setError(res.error?.message || "Invalid OTP code.");
+        setError(res.error?.message || "Invalid verification code.");
         return;
       }
       applyVerifiedSession(res.data.access_token, res.data.user);
@@ -62,13 +88,13 @@ export function StudentAuthForm({
     }
   }
 
-  async function handleSandboxPick(role) {
+  async function handlePreviewPick(role) {
     setError("");
     const res = await switchSandboxRole(role);
     if (res.ok) {
       onSuccess?.();
     } else {
-      setError(res.error?.message || "Could not switch sandbox role.");
+      setError(res.error?.message || "Could not switch account.");
     }
   }
 
@@ -113,7 +139,7 @@ export function StudentAuthForm({
             />
             {showEmailHint && (
               <span className="form-hint">
-                Non-OAU emails (like gmail.com) are blocked to protect campus pools.
+                Only verified @student.oauife.edu.ng emails are accepted.
               </span>
             )}
           </div>
@@ -135,7 +161,7 @@ export function StudentAuthForm({
 
           <button type="submit" className="btn btn-primary" disabled={loading}>
             <KeyRound size={16} />
-            {loading ? "Checking OAU Gate..." : "Send 6-Digit Campus OTP"}
+            {loading ? "Sending Verification Code..." : "Continue with OAU Email"}
           </button>
         </form>
       ) : (
@@ -143,7 +169,7 @@ export function StudentAuthForm({
           {otpHint && (
             <div className="student-auth-otp-hint">
               <span>
-                Sandbox OTP Hint: <strong className="mono">{otpHint}</strong>
+                Test mode code: <strong className="mono">{otpHint}</strong>
               </span>
               <span>5m</span>
             </div>
@@ -151,7 +177,7 @@ export function StudentAuthForm({
 
           <div className="form-field">
             <label className="form-label" htmlFor={`${idPrefix}-otp`}>
-              Enter 6-Digit OTP sent to {email}
+              Enter 6-Digit Code sent to {email}
             </label>
             <input
               id={`${idPrefix}-otp`}
@@ -193,37 +219,46 @@ export function StudentAuthForm({
         </form>
       )}
 
-      <div className="student-auth-divider">Or 1-Click Judge Sandbox</div>
-      <div className="student-auth-sandbox-grid">
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={switchingRole}
-          onClick={() => handleSandboxPick("STUDENT")}
-        >
-          Student
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={switchingRole}
-          onClick={() => handleSandboxPick("SUPPLIER")}
-        >
-          Verified Supplier
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={switchingRole}
-          onClick={() => handleSandboxPick("ADMIN")}
-        >
-          Admin
-        </button>
-      </div>
-      {showSandboxNote && (
-        <p className="student-auth-sandbox-note">
-          Hackathon judges can jump straight in with any role above without an OAU email.
-        </p>
+      {isDemoQuery && (
+        <div className="student-auth-preview-wrap">
+          <button
+            type="button"
+            className="student-auth-preview-toggle"
+            aria-expanded={showPreviewRoles}
+            onClick={() => setShowPreviewRoles((prev) => !prev)}
+          >
+            {showPreviewRoles ? "Hide quick account access" : "Quick account access"}
+          </button>
+
+          {showPreviewRoles && (
+            <div className="student-auth-sandbox-grid">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={switchingRole}
+                onClick={() => handlePreviewPick("STUDENT")}
+              >
+                Student
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={switchingRole}
+                onClick={() => handlePreviewPick("SUPPLIER")}
+              >
+                Supplier
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={switchingRole}
+                onClick={() => handlePreviewPick("ADMIN")}
+              >
+                Admin
+              </button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

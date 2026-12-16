@@ -1,0 +1,33 @@
+.rate-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.rate-stars-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rate-star-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rate-star-btn.is-active {
+  background: var(--brand-gold-soft);
+  border-color: var(--brand-gold);
+  color: var(--ink-primary);
+}

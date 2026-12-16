@@ -197,9 +197,7 @@ function RequestItemModalContent({ onClose, onSubmitted }) {
           <div className={`ai-result-banner ${hasMatch ? "is-match" : ""}`} role="status">
             <div className="ai-result-tags">
               <span className="ai-cat-tag">{result.category}</span>
-              <span className="ai-source-tag">
-                {result.ai_source === "GEMINI" ? "AI: GEMINI" : "AI: FALLBACK"}
-              </span>
+              <span className="ai-source-tag">Auto-Sorted</span>
             </div>
 
             {hasMatch ? (

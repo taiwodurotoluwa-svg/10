@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { Component, useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { TopBar } from "./components/TopBar";
@@ -8,11 +8,47 @@ import { MarketplacePage } from "./pages/MarketplacePage";
 import { DemandBoardPage } from "./pages/DemandBoardPage";
 import { PoolDetailPage } from "./pages/PoolDetailPage";
 import { PaymentCallbackPage } from "./pages/PaymentCallbackPage";
-import { ShellPreviewPage } from "./pages/ShellPreviewPage";
+import { MyOrdersPage } from "./pages/MyOrdersPage";
+import { SupplierHubPage } from "./pages/SupplierHubPage";
+import { AdminPanelPage } from "./pages/AdminPanelPage";
 import { BRAND } from "./config/brand";
 
+class ErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="app-loading-screen">
+          <div className="card" style={{ padding: 28, maxWidth: 440, textAlign: "center" }}>
+            <h1 style={{ fontSize: 22 }}>Something went wrong</h1>
+            <p className="form-hint" style={{ marginTop: 8, marginBottom: 16 }}>
+              An unexpected error interrupted this screen. Reload to safely restore your session.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => window.location.reload()}
+            >
+              Reload Page
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function AppShell() {
-  const { authChecked, isAuthenticated, isAdmin } = useAuth();
+  const { authChecked, isAuthenticated, canBuy, isAdmin } = useAuth();
 
   useEffect(() => {
     document.title = `${BRAND.name} — ${BRAND.badgeText}`;
@@ -44,37 +80,15 @@ function AppShell() {
           <Route path="/payment/callback" element={<PaymentCallbackPage />} />
           <Route
             path="/orders"
-            element={
-              <ShellPreviewPage
-                viewName="My Orders & Pickup Passes"
-                routeLabel="View 4 · /orders"
-                milestoneHint="Next in P4: QR SVG Pickup Pass, 6-char pickup code, Report Issue freeze, and 1–5 star Rate Supplier modal."
-              />
-            }
+            element={canBuy ? <MyOrdersPage /> : <Navigate to="/" replace />}
           />
           <Route
             path="/supplier"
-            element={
-              <ShellPreviewPage
-                viewName="Supplier Operations Hub"
-                routeLabel="View 5a · /supplier"
-                milestoneHint="Next in P4: Novac Bank List & Account Verify onboarding, private stats, Publish Pool, and 6-char Pickup Code Verifier."
-              />
-            }
+            element={!isAdmin ? <SupplierHubPage /> : <Navigate to="/admin" replace />}
           />
           <Route
             path="/admin"
-            element={
-              isAdmin ? (
-                <ShellPreviewPage
-                  viewName="Escrow & Moderation Admin"
-                  routeLabel="View 5b · /admin"
-                  milestoneHint="Next in P4: Pending supplier approvals/bans, Simulate Deadline Expiry auto-refund, and dispute resolution."
-                />
-              ) : (
-                <Navigate to="/" replace />
-              )
-            }
+            element={isAdmin ? <AdminPanelPage /> : <Navigate to="/" replace />}
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -96,10 +110,12 @@ function AppShell() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppShell />
-      </BrowserRouter>
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <BrowserRouter>
+          <AppShell />
+        </BrowserRouter>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

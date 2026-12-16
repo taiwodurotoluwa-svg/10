@@ -1,46 +1,21 @@
-import { useState } from "react";
 import { NavLink, Link } from "react-router-dom";
 import { BadgeCheck, ShieldCheck, UserCheck } from "lucide-react";
 import { BRAND } from "../config/brand";
 import { useAuth } from "../context/AuthContext";
 import "./TopBar.css";
 
-const SANDBOX_ROLES = [
-  { key: "STUDENT", label: "Student" },
-  { key: "SUPPLIER", label: "Verified Supplier" },
-  { key: "ADMIN", label: "Admin" },
-];
-
 export function TopBar() {
-  const { user, switchingRole, switchSandboxRole, openAuthModal, isVerifiedSupplier, isAdmin } =
-    useAuth();
-  const [switchError, setSwitchError] = useState("");
-
-  const activeSandboxRole = isAdmin
-    ? "ADMIN"
-    : isVerifiedSupplier
-      ? "SUPPLIER"
-      : user?.role === "STUDENT"
-        ? "STUDENT"
-        : "";
+  const { user, openAuthModal, canBuy, isVerifiedSupplier, isAdmin } = useAuth();
 
   function renderUserLabel() {
     if (!user) return "Sign In";
-    if (isAdmin) return "Admin · Escrow Ops";
+    if (isAdmin) return "Admin";
     if (isVerifiedSupplier) {
       const firstName = (user.full_name || "Supplier").trim().split(/\s+/)[0];
-      return `Verified Supplier · ${firstName}`;
+      return `Supplier · ${firstName}`;
     }
-    if (user.matric_no) return `Verified OAU · ${user.matric_no}`;
+    if (user.matric_no) return user.matric_no;
     return user.full_name || "OAU User";
-  }
-
-  async function handleSandboxSwitch(role) {
-    setSwitchError("");
-    const res = await switchSandboxRole(role);
-    if (!res.ok) {
-      setSwitchError(res.error?.message || "Could not switch demo role.");
-    }
   }
 
   return (
@@ -70,18 +45,22 @@ export function TopBar() {
           >
             Demand Board
           </NavLink>
-          <NavLink
-            to="/orders"
-            className={({ isActive }) => `topbar-link ${isActive ? "is-active" : ""}`}
-          >
-            My Passes
-          </NavLink>
-          <NavLink
-            to="/supplier"
-            className={({ isActive }) => `topbar-link ${isActive ? "is-active" : ""}`}
-          >
-            {isVerifiedSupplier ? "Supplier Hub" : "Become Supplier"}
-          </NavLink>
+          {canBuy && (
+            <NavLink
+              to="/orders"
+              className={({ isActive }) => `topbar-link ${isActive ? "is-active" : ""}`}
+            >
+              My Passes
+            </NavLink>
+          )}
+          {!isAdmin && (
+            <NavLink
+              to="/supplier"
+              className={({ isActive }) => `topbar-link ${isActive ? "is-active" : ""}`}
+            >
+              {isVerifiedSupplier ? "Supplier Hub" : "Become Supplier"}
+            </NavLink>
+          )}
           {isAdmin && (
             <NavLink
               to="/admin"
@@ -93,26 +72,12 @@ export function TopBar() {
         </nav>
 
         <div className="topbar-controls">
-          <div className="sandbox-switcher" role="group" aria-label="Judge Sandbox Role Switcher">
-            <span className="sandbox-label">Demo as</span>
-            {SANDBOX_ROLES.map((item) => {
-              const selected = activeSandboxRole === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  aria-pressed={selected}
-                  disabled={switchingRole}
-                  onClick={() => handleSandboxSwitch(item.key)}
-                  className={`sandbox-pill ${selected ? "is-selected" : ""}`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <button type="button" className="user-pill" onClick={openAuthModal}>
+          <button
+            type="button"
+            className="user-pill"
+            onClick={openAuthModal}
+            aria-label="Account and verification"
+          >
             <span className="user-pill-verified" aria-hidden="true">
               {isAdmin ? (
                 <ShieldCheck size={15} />
@@ -126,12 +91,6 @@ export function TopBar() {
           </button>
         </div>
       </div>
-
-      {switchError && (
-        <div className="topbar-error-banner" role="alert">
-          {switchError}
-        </div>
-      )}
     </header>
   );
 }
