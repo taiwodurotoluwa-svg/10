@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, BadgeCheck, MapPin, PlusCircle, Search, Sparkles, Star } from "lucide-react";
+import { AlertTriangle, BadgeCheck, MapPin, PlusCircle, Search, Star } from "lucide-react";
 import { apiClient } from "../api/client";
 import { CANONICAL_CATEGORIES } from "../api/formatters";
 import { useAuth } from "../context/AuthContext";
@@ -83,11 +83,7 @@ export function MarketplacePage() {
       <section className="card market-hero" aria-label="Marketplace header">
         <div className="market-hero-top">
           <div>
-            <span className="shell-kicker">
-              <Sparkles size={13} aria-hidden="true" />
-              OAU Campus Bulk Marketplace
-            </span>
-            <h1 className="market-hero-title" style={{ marginTop: 10 }}>
+            <h1 className="market-hero-title">
               Pool wholesale deals with Great Ife students.
             </h1>
             <p className="market-hero-sub">

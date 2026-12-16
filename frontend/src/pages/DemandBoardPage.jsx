@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, PlusCircle, Sparkles, Store, Users } from "lucide-react";
+import { ArrowRight, PlusCircle, Store, Users } from "lucide-react";
 import { apiClient } from "../api/client";
 import { CANONICAL_CATEGORIES, formatNaira } from "../api/formatters";
 import { useAuth } from "../context/AuthContext";
@@ -55,10 +55,6 @@ export function DemandBoardPage() {
     <div>
       <section className="card demand-hero" aria-label="Demand Board Header">
         <div>
-          <span className="shell-kicker">
-            <Sparkles size={13} aria-hidden="true" />
-            AI-Clustered Student Demand
-          </span>
           <h1 className="demand-hero-title">What OAU students want to buy next</h1>
           <p className="demand-hero-sub">
             Post what you need and our AI groups matching campus requests together. If a bulk pool

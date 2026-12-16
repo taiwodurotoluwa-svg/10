@@ -5,7 +5,6 @@ import {
   Ban,
   CheckCircle2,
   RotateCcw,
-  ShieldCheck,
   Unlock,
 } from "lucide-react";
 import { apiClient } from "../api/client";
@@ -81,11 +80,7 @@ export function AdminPanelPage() {
     <div>
       <section className="card ops-hero" aria-label="Admin Moderation Header">
         <div>
-          <span className="shell-kicker">
-            <ShieldCheck size={13} aria-hidden="true" />
-            Campus Escrow &amp; Moderation
-          </span>
-          <h1 style={{ marginTop: 10, fontSize: "clamp(23px, 2.8vw, 30px)" }}>
+          <h1 style={{ fontSize: "clamp(23px, 2.8vw, 30px)" }}>
             Admin Operations Panel
           </h1>
           <p className="form-hint" style={{ marginTop: 6, maxWidth: "62ch", fontSize: 14.5 }}>

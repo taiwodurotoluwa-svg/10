@@ -11,7 +11,6 @@ import {
   PlusCircle,
   Send,
   Star,
-  Store,
 } from "lucide-react";
 import { apiClient } from "../api/client";
 import { formatNaira } from "../api/formatters";
@@ -560,11 +559,7 @@ export function SupplierHubPage() {
     <div>
       <section className="card ops-hero" aria-label="Supplier Hub Header">
         <div>
-          <span className="shell-kicker">
-            <Store size={13} aria-hidden="true" />
-            Supplier Operations Hub
-          </span>
-          <h1 style={{ marginTop: 10, fontSize: "clamp(23px, 2.8vw, 30px)" }}>
+          <h1 style={{ fontSize: "clamp(23px, 2.8vw, 30px)" }}>
             {hasVerifiedDashboard && supplier
               ? supplier.business_name
               : "Campus Supplier Onboarding & Pools"}

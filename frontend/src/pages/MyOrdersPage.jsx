@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { QrCode, ShoppingBag } from "lucide-react";
+import { ShoppingBag } from "lucide-react";
 import { apiClient } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { PickupPassCard } from "../components/PickupPassCard";
@@ -69,11 +69,7 @@ export function MyOrdersPage() {
     <div>
       <section className="card orders-hero" aria-label="My Orders and Pickup Passes">
         <div>
-          <span className="shell-kicker">
-            <QrCode size={13} aria-hidden="true" />
-            Buyer Pickup Passes
-          </span>
-          <h1 style={{ marginTop: 10, fontSize: "clamp(23px, 2.8vw, 30px)" }}>
+          <h1 style={{ fontSize: "clamp(23px, 2.8vw, 30px)" }}>
             My Orders &amp; Pickup Passes
           </h1>
           <p className="form-hint" style={{ marginTop: 6, maxWidth: "62ch", fontSize: 14.5 }}>
