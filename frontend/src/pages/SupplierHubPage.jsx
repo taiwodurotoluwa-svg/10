@@ -425,20 +425,29 @@ export function SupplierHubPage() {
       setError("Maximum slots must be greater than or equal to minimum slots.");
       return;
     }
+    const cleanImageUrl = imageUrl.trim();
+    if (cleanImageUrl && !/^https:\/\//i.test(cleanImageUrl)) {
+      setError("Product image URL must use https:// (or leave blank for a category cover).");
+      return;
+    }
+    const cleanDeadlineHours = Math.max(
+      6,
+      Math.min(168, Math.round(Number(deadlineHours) || 48))
+    );
 
     setPublishBusy(true);
     try {
       const res = await apiClient.createSupplyPool({
         title: title.trim(),
         description: description.trim(),
-        image_url: imageUrl.trim(),
+        image_url: cleanImageUrl,
         pickup_location: pickupLocation.trim(),
         pickup_window: pickupWindow.trim(),
         solo_price_kobo: soloKobo,
         slot_price_kobo: slotKobo,
         min_slots: minS,
         max_slots: maxS,
-        funding_deadline_hours: Number(deadlineHours) || 48,
+        funding_deadline_hours: cleanDeadlineHours,
         demand_pool_id: claimDemand?.id || null,
       });
       if (!res.ok) {
@@ -793,6 +802,8 @@ export function SupplierHubPage() {
                     <input
                       id="pub-img"
                       type="url"
+                      pattern="https://.*"
+                      title="Must start with https://"
                       className="form-input"
                       value={imageUrl}
                       onChange={(e) => setImageUrl(e.target.value)}

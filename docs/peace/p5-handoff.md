@@ -8,14 +8,18 @@ Do **not** leave `VITE_USE_MOCKS=true` in production.
 - **Framework Preset:** Vite
 - **Build Command:** `npm run build`
 - **Output Directory:** `dist`
-- **SPA Rewrite:** Handled by `frontend/vercel.json` (`/(.*) -> /index.html`), required so external Novac redirects back to `/payment/callback?reference=...` do not 404.
+- **SPA Rewrite & Security Headers:** Handled by `frontend/vercel.json` (`/(.*) -> /index.html` plus `X-Content-Type-Options` & `Referrer-Policy`), required so external Novac redirects back to `/payment/callback?reference=...` do not 404.
 - **Environment Variables:**
   - `VITE_API_BASE_URL` = `https://oau-bulkbuy-api.onrender.com` *(exact Render URL, no trailing slash)*
   - `VITE_USE_MOCKS` = `false` *(also automatically defaults to `false` when `VITE_API_BASE_URL` is set and `VITE_USE_MOCKS` is omitted)*
+- **Vite Build-Time Rule:** Vite inlines `VITE_*` variables during `npm run build` — whenever `VITE_API_BASE_URL` or `VITE_USE_MOCKS` is added or changed in Vercel, trigger a **Redeploy** (with build cache unchecked).
 
-### Render Backend Settings (`backend/`)
-- Add the exact Vercel deployment URL (e.g. `https://<your-app>.vercel.app`) to `CORS_ORIGINS` (comma-separated if testing localhost + Vercel together).
-- Confirm `ENABLE_SANDBOX_LOGIN=true` on staging/sandbox if judges will use the hidden `?demo=1` quick switcher against live FastAPI (`/api/auth/sandbox-login`).
+### Render Backend Settings (`backend/`) & Novac Dashboard
+- **`FRONTEND_URL`** *(Critical)*: Set to the exact live Vercel URL (e.g. `https://<your-app>.vercel.app`, no trailing slash). FastAPI builds Novac's `redirect_url` from `FRONTEND_URL + "/payment/callback"` — if left at `http://localhost:5173`, Vercel buyers will be redirected to `localhost` after paying.
+- **`CORS_ORIGINS`**: Add the exact Vercel **Production** URL (comma-separated if keeping `http://localhost:5173`). Note that ephemeral Vercel preview URLs (`*-git-*.vercel.app`) will hit CORS failures unless tested on the exact production URL or explicitly matched.
+- **`SANDBOX_SHOW_OTP_HINT=true`**: Enable on staging/sandbox if judges test real `@student.oauife.edu.ng` email OTP sign-in without `?demo=1`.
+- **`ENABLE_SANDBOX_LOGIN=true`**: Enable on staging/sandbox if judges will use `?demo=1` quick switcher against live FastAPI (`/api/auth/sandbox-login`).
+- **Novac Webhook URL:** Confirm Novac's dashboard points webhook events to `https://oau-bulkbuy-api.onrender.com/api/payments/webhooks/novac`.
 - Keep `NOVAC_SECRET_KEY` strictly on Render (never in `frontend/`).
 
 ---
@@ -29,7 +33,8 @@ Do **not** leave `VITE_USE_MOCKS=true` in production.
 
 ## 3. Live FastAPI End-to-End Smoke Verification
 
-Once `VITE_API_BASE_URL` points to the live Render service and `VITE_USE_MOCKS=false`:
+Once Vercel is redeployed with `VITE_API_BASE_URL=https://oau-bulkbuy-api.onrender.com` and `VITE_USE_MOCKS=false`:
+0. **Render Warm-Up & Network Proof:** Free-tier Render sleeps after 15 minutes of inactivity (30–50s cold start). Hit `https://oau-bulkbuy-api.onrender.com/health` ~2 minutes before any demo, and check DevTools → Network on the deployed Vercel app to confirm API calls hit `https://oau-bulkbuy-api.onrender.com/api/...` (proving live mode, not mocks).
 1. **Auth & Isolation:** Open `/` -> sign in via `?demo=1` as **Student** -> confirm `/admin` redirects away and Admin nav link is hidden.
 2. **Marketplace & Demand AI:** Submit a demand request via **Request Item** modal -> confirm Gemini categorization (`normalized_item_key`, `category`, `display_title`) on `/demand`.
 3. **Supplier Publish + Escrow Checkout:** Switch to **Verified Supplier** -> publish a pool with blank or HTTPS `image_url` -> switch back to **Student** -> join slot on `/pools/:id` -> complete Novac redirect back to `/payment/callback?reference=...` -> confirm auto-redirect / pickup code on `/orders`.
