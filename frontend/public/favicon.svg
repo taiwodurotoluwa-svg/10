@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="BulkBuy logo">
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="#0A5C36" />
+  <polygon points="24,10 37.5,17 24,23.5 10.5,17" fill="#FAF8F4" />
+  <path d="M17.25 13.5 L30.75 20.25" stroke="#0A5C36" stroke-width="2" stroke-linecap="round" />
+  <polygon points="10.5,19 23,25.5 23,38 10.5,31.5" fill="#DCEEE3" />
+  <polygon points="25,25.5 37.5,19 37.5,31.5 25,38" fill="#F59E0B" />
+</svg>

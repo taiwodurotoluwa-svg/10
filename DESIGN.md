@@ -1,6 +1,6 @@
 ---
 version: 1.1.0
-name: TBD (Peace to Finalize — Configurable in frontend/src/config/brand.js)
+name: BulkBuy (Finalized in frontend/src/config/brand.js)
 theme: Sunlit Great-Ife Fintech (A+B Hybrid)
 description: Two-sided OAU campus bulk-buying platform (Supply Pools + Demand Pools) powered by AI auto-sorting and Novac Payment API escrow. Peace holds full creative authority over brand identity, visual theme, typography, colors, and spatial layout.
 ---
@@ -23,7 +23,7 @@ description: Two-sided OAU campus bulk-buying platform (Supply Pools + Demand Po
 
 ## 1. Brand Identity & Design Tokens *(Sunlit Great-Ife Fintech — A+B Hybrid)*
 
-- **Product Name:** *TBD — Peace to finalize later* (centralized in `frontend/src/config/brand.js` so renaming updates every header, title, and WhatsApp share copy at once).
+- **Product Name:** **BulkBuy** (centralized in `frontend/src/config/brand.js`, synced with `frontend/index.html` and `frontend/public/favicon.svg`).
 - **One-Line Tagline:** *"Pool together on OAU. Save 20–35%, protected by Novac escrow."*
 - **Visual Vibe:** **Sunlit Great-Ife Fintech (A+B Hybrid)** — combines warm sunlit ivory paper (`#FAF8F4`), expressive editorial typography (`Bricolage Grotesque` + `DM Sans` + `JetBrains Mono`), and crisp fintech trust signals anchored in Great Ife Forest Emerald (`#0A5C36`), Burnt Terracotta-Amber savings highlights (`#C2410C` / `#D97706`), and Cobalt Escrow lock states (`#1D4ED8`).
 - **Styling Stack:** Plain CSS with CSS custom properties (`frontend/src/styles/tokens.css` + modular component/page stylesheets).

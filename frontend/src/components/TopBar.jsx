@@ -2,6 +2,7 @@ import { NavLink, Link } from "react-router-dom";
 import { BadgeCheck, ShieldCheck, UserCheck } from "lucide-react";
 import { BRAND } from "../config/brand";
 import { useAuth } from "../context/AuthContext";
+import { BrandMark } from "./BrandMark";
 import "./TopBar.css";
 
 export function TopBar() {
@@ -23,7 +24,7 @@ export function TopBar() {
       <div className="topbar-inner">
         <Link to="/" className="topbar-brand" aria-label={`${BRAND.name} Home`}>
           <div className="topbar-logo-mark" aria-hidden="true">
-            10
+            <BrandMark size={20} />
           </div>
           <div className="topbar-brand-text">
             <span className="topbar-brand-name">{BRAND.name}</span>

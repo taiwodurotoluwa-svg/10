@@ -1,5 +1,6 @@
 import { BadgeCheck, Lock, QrCode } from "lucide-react";
 import { BRAND } from "../config/brand";
+import { BrandMark } from "../components/BrandMark";
 import { StudentAuthForm } from "../components/StudentAuthForm";
 import "./LoginPage.css";
 
@@ -11,7 +12,7 @@ export function LoginPage() {
           <div>
             <div className="login-brand-row">
               <div className="login-logo-mark" aria-hidden="true">
-                10
+                <BrandMark size={24} />
               </div>
               <div>
                 <div className="login-brand-name">{BRAND.name}</div>
