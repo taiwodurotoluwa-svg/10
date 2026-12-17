@@ -44,6 +44,7 @@ export function StudentAuthForm({
   const [loading, setLoading] = useState(false);
   const [showPreviewRoles, setShowPreviewRoles] = useState(isDemoQuery);
   const [googleClientId, setGoogleClientId] = useState("");
+  const [otpHintEnabled, setOtpHintEnabled] = useState(true);
   const [pendingGoogle, setPendingGoogle] = useState(null);
   const googleBtnRef = useRef(null);
 
@@ -54,8 +55,12 @@ export function StudentAuthForm({
   useEffect(() => {
     let active = true;
     apiClient.getAuthConfig().then((res) => {
-      if (active && res.ok && res.data?.google_enabled && res.data?.google_client_id) {
+      if (!active || !res.ok) return;
+      if (res.data?.google_enabled && res.data?.google_client_id) {
         setGoogleClientId(res.data.google_client_id);
+      }
+      if (typeof res.data?.otp_hint_enabled === "boolean") {
+        setOtpHintEnabled(res.data.otp_hint_enabled);
       }
     });
     return () => {
@@ -104,7 +109,7 @@ export function StudentAuthForm({
         size: "large",
         text: "continue_with",
         shape: "rectangular",
-        width: googleBtnRef.current.offsetWidth || 320,
+        width: Math.min(400, Math.max(240, googleBtnRef.current.offsetWidth || 320)),
       });
     };
 
@@ -224,66 +229,72 @@ export function StudentAuthForm({
               <span className="student-auth-google-note">
                 Sign in with your official @student.oauife.edu.ng Google account
               </span>
-              <div className="student-auth-divider">
-                <span>or use email verification code</span>
-              </div>
+              {otpHintEnabled && (
+                <div className="student-auth-divider">
+                  <span>or use email verification code</span>
+                </div>
+              )}
             </div>
           )}
-          <div className="form-field">
-            <label className="form-label" htmlFor={`${idPrefix}-fullname`}>
-              Full Name
-            </label>
-            <input
-              id={`${idPrefix}-fullname`}
-              className="form-input"
-              autoComplete="name"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Ada Okafor"
-              required
-            />
-          </div>
+          {(!googleClientId || otpHintEnabled) && (
+            <>
+              <div className="form-field">
+                <label className="form-label" htmlFor={`${idPrefix}-fullname`}>
+                  Full Name
+                </label>
+                <input
+                  id={`${idPrefix}-fullname`}
+                  className="form-input"
+                  autoComplete="name"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Ada Okafor"
+                  required
+                />
+              </div>
 
-          <div className="form-field">
-            <label className="form-label" htmlFor={`${idPrefix}-email`}>
-              OAU Student Email
-            </label>
-            <input
-              id={`${idPrefix}-email`}
-              type="email"
-              className="form-input"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="ada.okafor@student.oauife.edu.ng"
-              required
-            />
-            {showEmailHint && (
-              <span className="form-hint">
-                Only verified @student.oauife.edu.ng emails are accepted.
-              </span>
-            )}
-          </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor={`${idPrefix}-email`}>
+                  OAU Student Email
+                </label>
+                <input
+                  id={`${idPrefix}-email`}
+                  type="email"
+                  className="form-input"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="ada.okafor@student.oauife.edu.ng"
+                  required
+                />
+                {showEmailHint && (
+                  <span className="form-hint">
+                    Only verified @student.oauife.edu.ng emails are accepted.
+                  </span>
+                )}
+              </div>
 
-          <div className="form-field">
-            <label className="form-label" htmlFor={`${idPrefix}-matric`}>
-              OAU Matric Number
-            </label>
-            <input
-              id={`${idPrefix}-matric`}
-              className="form-input mono"
-              autoCapitalize="characters"
-              value={matricNo}
-              onChange={(e) => setMatricNo(e.target.value)}
-              placeholder="CSC/2023/045"
-              required
-            />
-          </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor={`${idPrefix}-matric`}>
+                  OAU Matric Number
+                </label>
+                <input
+                  id={`${idPrefix}-matric`}
+                  className="form-input mono"
+                  autoCapitalize="characters"
+                  value={matricNo}
+                  onChange={(e) => setMatricNo(e.target.value)}
+                  placeholder="CSC/2023/045"
+                  required
+                />
+              </div>
 
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            <KeyRound size={16} />
-            {loading ? "Sending Verification Code..." : "Continue with OAU Email"}
-          </button>
+              <button type="submit" className="btn btn-primary" disabled={loading}>
+                <KeyRound size={16} />
+                {loading ? "Sending Verification Code..." : "Continue with OAU Email"}
+              </button>
+            </>
+          )}
         </form>
       ) : step === "GOOGLE_MATRIC" ? (
         <form className="student-auth-form" onSubmit={handleCompleteGoogleMatric}>

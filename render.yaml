@@ -23,7 +23,7 @@ services:
       - key: ENABLE_SANDBOX_LOGIN
         value: "true"
       - key: SANDBOX_SHOW_OTP_HINT
-        value: "true"
+        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: CORS_ORIGINS

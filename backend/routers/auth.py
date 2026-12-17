@@ -132,7 +132,7 @@ async def verify_google_id_token(
     hd = str(claims.get("hd") or "").strip().lower()
     if not email_verified or not email:
         raise AppError("FORBIDDEN", "Your Google account email must be verified.", status_code=403)
-    if hd != _OAU_EMAIL_DOMAIN or not _OAU_EMAIL_RE.fullmatch(email):
+    if hd not in (_OAU_EMAIL_DOMAIN, "oauife.edu.ng") or not _OAU_EMAIL_RE.fullmatch(email):
         raise AppError(
             "INVALID_OAU_EMAIL",
             "Only official @student.oauife.edu.ng Google Workspace accounts are allowed.",
