@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — BulkBuy (OAU Campus)</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      :root {
+        --bg: #fafaf7;
+        --card: #ffffff;
+        --primary: #0a5c36;
+        --ink: #111827;
+        --muted: #4b5563;
+        --border: #e5e7eb;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        line-height: 1.6;
+        padding: 32px 16px;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 36px 32px;
+        box-shadow: 0 4px 16px rgba(17, 24, 39, 0.05);
+      }
+      a { color: var(--primary); font-weight: 600; text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      .back { display: inline-block; margin-bottom: 16px; font-size: 14px; }
+      h1 { margin: 0 0 6px; font-size: 28px; color: var(--primary); }
+      .updated { margin: 0 0 24px; font-size: 13px; color: var(--muted); }
+      h2 { margin: 24px 0 8px; font-size: 18px; }
+      p, li { color: var(--muted); font-size: 15px; }
+      ul { padding-left: 20px; }
+      footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a class="back" href="/">&larr; Back to BulkBuy</a>
+      <h1>Privacy Policy</h1>
+      <p class="updated">Last updated: December 17, 2026 &middot; BulkBuy (OAU Campus Bulk-Buying Marketplace)</p>
+
+      <p>
+        BulkBuy (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;us&rdquo;) operates the campus group-buying platform at
+        <a href="https://oaubulkbuy.vercel.app">https://oaubulkbuy.vercel.app</a> for students of Obafemi Awolowo
+        University (OAU), Ile-Ife. This Privacy Policy explains what information we collect, how we use it, and your
+        choices.
+      </p>
+
+      <h2>1. Information We Collect</h2>
+      <ul>
+        <li>
+          <strong>Google Sign-In Account Information:</strong> When you sign in with your official
+          <code>@student.oauife.edu.ng</code> Google Workspace account, we receive your verified name, email address,
+          and hosted domain (<code>hd</code>) from Google to confirm you are an OAU student and create your account.
+        </li>
+        <li>
+          <strong>Student Matric Number:</strong> We collect your OAU matric number (e.g., <code>CSC/2023/045</code>)
+          once during onboarding and link it 1-to-1 to your verified account to prevent impersonation and duplicate
+          accounts.
+        </li>
+        <li>
+          <strong>Order &amp; Pool Activity:</strong> Bulk pools you join, wishlist requests you submit on the Demand
+          Board, pickup confirmation status, dispute reports, and supplier ratings.
+        </li>
+        <li>
+          <strong>Supplier Onboarding Information (Optional):</strong> If you apply to sell on BulkBuy, we collect your
+          business name, campus landmark, WhatsApp contact number, and Nigerian bank account details to verify your
+          account name through the Novac Payment API (NIBSS lookup) and process payouts.
+        </li>
+      </ul>
+
+      <h2>2. How We Use Your Information</h2>
+      <ul>
+        <li>Verify OAU student eligibility and protect against unauthorized accounts or matric squatting.</li>
+        <li>Process bulk-buying payments, hold escrow funds, issue one-time pickup codes, pay verified suppliers, and issue automatic refunds via the Novac Payment API.</li>
+        <li>Categorize and group student wishlist items on the Demand Board.</li>
+        <li>Review supplier applications, resolve disputes, and enforce our 2-strike anti-fraud blacklist.</li>
+      </ul>
+
+      <h2>3. How We Share Information</h2>
+      <p>We do not sell your personal information. We share limited data only with service providers needed to run BulkBuy:</p>
+      <ul>
+        <li><strong>Novac Payment:</strong> Payment processing, bank account name verification, transfers, and refunds.</li>
+        <li><strong>Google:</strong> Authentication (Google Identity Services) and anonymous item-text categorization for Demand Board sorting (no student email or matric number is sent to the AI sorter).</li>
+        <li><strong>Hosting Providers:</strong> Vercel (frontend), Render (backend API), and Neon PostgreSQL (database).</li>
+      </ul>
+
+      <h2>4. Data Retention &amp; Security</h2>
+      <p>
+        We retain account and financial transaction ledger records to support dispute resolution, auditability, and
+        anti-fraud checks. All traffic is encrypted over HTTPS, passwords are never collected when using Google
+        Sign-In, and card details are handled directly by Novac&rsquo;s hosted checkout (never stored on BulkBuy
+        servers).
+      </p>
+
+      <h2>5. Your Choices &amp; Contact</h2>
+      <p>
+        You may revoke BulkBuy&rsquo;s Google Sign-In access at any time from your Google Account security settings. For
+        questions or data deletion requests, contact the BulkBuy team at
+        <a href="mailto:taiwodurotoluwa@gmail.com">taiwodurotoluwa@gmail.com</a>.
+      </p>
+
+      <footer>
+        &copy; 2026 BulkBuy &middot; Built for GDG on Campus OAU Builders Jam 2026 &middot;
+        <a href="https://oaubulkbuy.vercel.app">oaubulkbuy.vercel.app</a>
+      </footer>
+    </main>
+  </body>
+</html>

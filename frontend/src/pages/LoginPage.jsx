@@ -64,6 +64,14 @@ export function LoginPage() {
             idPrefix="login-auth"
             verifyButtonLabel="Verify & Enter Marketplace"
           />
+
+          <p style={{ marginTop: 18, fontSize: 12, color: "var(--ink-muted)", textAlign: "center" }}>
+            By signing in, you agree to our{" "}
+            <a href="/privacy" style={{ color: "var(--brand-primary)", fontWeight: 600 }}>
+              Privacy Policy
+            </a>
+            .
+          </p>
         </section>
       </div>
     </div>
